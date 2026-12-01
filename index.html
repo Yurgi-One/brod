@@ -112,7 +112,7 @@ body.touch.live #touch{display:block}
 .tb.l{left:calc(env(safe-area-inset-left, 0px) + 196px);bottom:26px}
 .tb.r{right:calc(env(safe-area-inset-right, 0px) + 196px);bottom:26px;flex-direction:column-reverse}
 .tb.mid{left:50%;bottom:20px;transform:translateX(-50%);flex-direction:column;align-items:center}
-.tb.top{right:calc(env(safe-area-inset-right, 0px) + 12px);top:10px;gap:8px}
+.tb.top{right:calc(env(safe-area-inset-right, 0px) + 12px);top:10px;gap:8px;flex-wrap:wrap;justify-content:flex-end;max-width:calc(100vw - 210px)}
 .tb.top button{width:auto;height:34px;border-radius:17px;padding:0 13px;font-size:10px;letter-spacing:.18em;font-weight:500}
 .rot{position:absolute;left:50%;top:124px;transform:translateX(-50%);display:none;font-size:11px;letter-spacing:.2em;color:var(--amber);white-space:nowrap;text-shadow:0 0 8px #000}
 /* touch mode: the buttons replace the key legend and mode list, the readout moves out from under the left thumb */
@@ -149,9 +149,10 @@ body.touch #proximity{top:96px;font-size:10px}
   <div class="ident"><strong>USS ENTERPRISE-F</strong><small>NCC-1701-F · ODYSSEY · 1 061 M</small></div>
   <div class="modes">
     <div><kbd>C</kbd> KAMERA <b id="camMode"></b></div>
-    <div><kbd>V</kbd> ASISTENCIJA <b id="assistMode"></b></div>
-    <div><kbd>T</kbd> STABILIZACIJA <b id="stabMode"></b></div>
-    <div><kbd>F</kbd> AUTOSTOP <b id="stopMode"></b></div>
+    <div><kbd>1</kbd> AUTO STOP <b id="autoMode"></b></div>
+    <div><kbd>2</kbd> STABILIZACIJA <b id="stabMode"></b></div>
+    <div><kbd>3</kbd> FLIGHT ASSIST <b id="assistMode"></b></div>
+    <div><kbd>F</kbd> PORAVNAJ <b id="stopMode"></b></div>
     <div><kbd>H</kbd> POMOĆ</div>
   </div>
   <div id="markers"></div><div id="proximity"></div>
@@ -199,8 +200,8 @@ body.touch #proximity{top:96px;font-size:10px}
   <div class="pad" id="padR"><div class="stick"><i></i><b>NAGIB · VALJANJE</b></div></div>
   <div class="tb l"><button data-hold="right" data-v="-1" aria-label="bočno lijevo">◀</button><button data-hold="right" data-v="1" aria-label="bočno desno">▶</button></div>
   <div class="tb r"><button data-hold="up" data-v="-1" aria-label="potisak dolje">▼</button><button data-hold="up" data-v="1" aria-label="potisak gore">▲</button></div>
-  <div class="tb mid"><button class="pill" data-hold="full" data-v="1">IMPULS</button><button class="pill" id="tStop" data-act="autostop">STOP</button></div>
-  <div class="tb top"><button id="tAssist" data-act="assist">ASIST</button><button id="tStab" data-act="stab">STAB</button><button data-act="cam">KAM</button><button data-act="reset">NOVO</button><button data-act="help" aria-label="pomoć">?</button></div>
+  <div class="tb mid"><button class="pill" data-hold="full" data-v="1">IMPULS</button><button class="pill" id="tStop" data-act="level">PORAVNAJ</button></div>
+  <div class="tb top"><button id="tAuto" data-act="autostop">AUTO STOP</button><button id="tStab" data-act="stab">STABIL.</button><button id="tAssist" data-act="assist">ASSIST</button><button data-act="cam">KAM</button><button data-act="reset">NOVO</button><button data-act="help" aria-label="pomoć">?</button></div>
   <div class="rot">OKRENI MOBITEL VODORAVNO</div>
 </div>
 <div id="err"></div>
@@ -845,17 +846,33 @@ const SHIP_BR = Math.max(...HULL.map(([x,y,z,r]) => Math.hypot(x,y,z) + r));
 const S = { pos: new V3(), vel: new V3(), quat: new Q(), w: new V3(), hull: 100, dead: false, acc: 0 };
 const cmd = { fwd: 0, right: 0, up: 0, pitch: 0, yaw: 0, roll: 0 };
 const ap = { on: false, target: new Q() }, HOME = new Q();
-const assist = { on: false, speed: 0, idle: 0 };   // flight assist: hold `speed` along the nose, cancel drift, stop when the controls are let go
+// Three independent pilot aids, all off for pure physics:
+//   1 auto stop     - let go of every control and the ship brakes to rest
+//   2 stabilisation - rotation stops when the turning controls are released
+//   3 flight assist - the ship goes where the nose points and holds `speed` along it
+const assist = { on: false, speed: 0 };
+let autoStop = false, idleT = 0;
 let stab = false, invertPitch = false, started = false, muted = false, time = 0;
-const cam = { mode: 0, az: -.50, el: rad(27), dist: 1370, frame: new Q(), lookAz: 0, lookEl: 0, shift: new V3(), trauma: 0 };
+const cam = { view: 0, mode: 0, az: 0, el: rad(12), dist: 1500, frame: new Q(), lookAz: 0, lookEl: 0, shift: new V3(), trauma: 0 };
 const keys = new Set();
 const touch = { fwd: 0, right: 0, up: 0, pitch: 0, yaw: 0, roll: 0, full: 0 };   // on-screen sticks and buttons, same axes as cmd
 let touchMode = false;
-const CAM_NAMES = ['PRATI BROD', 'FIKSNA', 'MOST'];
+// C steps through these. The first two both follow the ship and differ only in where the camera sits;
+// mode 1 keeps the camera's orientation fixed in space, mode 2 looks out from the bridge.
+const VIEWS = [
+  { name: 'IZA BRODA', mode: 0, az: 0, el: rad(12), dist: 1500 },
+  { name: 'UKOSO', mode: 0, az: -.50, el: rad(27), dist: 1370 },
+  { name: 'FIKSNA', mode: 1 },
+  { name: 'MOST', mode: 2 },
+];
+function setView(i) {
+  const v = VIEWS[cam.view = i]; cam.mode = v.mode; cam.lookAz = cam.lookEl = 0;
+  if (v.mode === 0) { cam.az = v.az; cam.el = v.el; cam.dist = v.dist; cam.frame.copy(S.quat); }
+}
 
 function reset() {
   S.pos.set(0, 0, 0); S.vel.set(0, 0, 0); S.quat.identity(); S.w.set(0, 0, 0); S.hull = 100; S.dead = false; S.acc = 0;
-  ap.on = false; cam.az = -.50; cam.el = rad(27); cam.dist = 1370; cam.frame.identity(); cam.lookAz = cam.lookEl = 0; cam.shift.set(0, 0, 0); cam.trauma = 0;
+  ap.on = false; cam.frame.identity(); setView(cam.view); cam.shift.set(0, 0, 0); cam.trauma = 0;
   for (const r of RINGS) r.side = undefined;
   berth.complete = false;
   track.reset(); assist.speed = 0;
@@ -876,16 +893,17 @@ function readInput(c) {
 // everything a key or an on-screen button can trigger
 const ACT = {
   reset,
-  autostop() { if (S.dead) return; if (ap.on) ap.on = false; else engageAutostop(); toast(ap.on ? 'AUTOSTOP · potisnici zaustavljaju i ravnaju brod' : 'AUTOSTOP ISKLJUČEN'); },
-  stab() { stab = !stab; toast('STABILIZACIJA ROTACIJE ' + (stab ? 'UKLJUČENA' : 'ISKLJUČENA')); },
-  assist() { setAssist(!assist.on); toast(assist.on ? 'ASISTENCIJA LETA · brod ide kamo gleda nos; kad pustiš sve, sam stane' : 'ASISTENCIJA ISKLJUČENA · čista fizika', '', 3); },
-  cam() { cam.mode = (cam.mode + 1) % 3; if (cam.mode === 0) cam.frame.copy(S.quat); cam.lookAz = cam.lookEl = 0; toast('KAMERA · ' + CAM_NAMES[cam.mode], '', 1.6); },
+  level() { if (S.dead) return; if (ap.on) ap.on = false; else engageAutostop(); toast(ap.on ? 'PORAVNAJ · potisnici zaustavljaju i ravnaju brod' : 'PORAVNANJE ISKLJUČENO'); },
+  autostop() { autoStop = !autoStop; idleT = 0; toast(autoStop ? 'AUTO STOP UKLJUČEN · kad pustiš sve kontrole, brod stane' : 'AUTO STOP ISKLJUČEN', '', 3); },
+  stab() { stab = !stab; toast(stab ? 'STABILIZACIJA UKLJUČENA · rotacija stane kad pustiš okretanje' : 'STABILIZACIJA ISKLJUČENA', '', 3); },
+  assist() { setAssist(!assist.on); toast(assist.on ? 'FLIGHT ASSIST UKLJUČEN · brod ide kamo gleda nos i drži brzinu' : 'FLIGHT ASSIST ISKLJUČEN', '', 3); },
+  cam() { setView((cam.view + 1) % VIEWS.length); toast('KAMERA · ' + VIEWS[cam.view].name, '', 1.6); },
   help() { $('help').classList.toggle('gone'); },
   mute() { muted = !muted; if (snd) snd.master.gain.value = muted ? 0 : .5; toast(muted ? 'ZVUK ISKLJUČEN' : 'ZVUK UKLJUČEN', '', 1.4); },
   invert() { invertPitch = !invertPitch; toast(invertPitch ? 'NAGIB OBRNUT · ↑ diže nos' : 'NAGIB · ↑ spušta nos', '', 1.8); },
   mode() { setMode(!touchMode); toast(touchMode ? 'UPRAVLJANJE · DODIR' : 'UPRAVLJANJE · TIPKOVNICA', '', 1.6); },
 };
-const KEYMAP = { KeyR: 'reset', KeyF: 'autostop', KeyT: 'stab', KeyV: 'assist', KeyC: 'cam', KeyH: 'help', KeyM: 'mute', KeyI: 'invert', KeyK: 'mode' };
+const KEYMAP = { KeyR: 'reset', KeyF: 'level', Digit1: 'autostop', Digit2: 'stab', Digit3: 'assist', Numpad1: 'autostop', Numpad2: 'stab', Numpad3: 'assist', KeyC: 'cam', KeyH: 'help', KeyM: 'mute', KeyI: 'invert', KeyK: 'mode' };
 addEventListener('keydown', e => {
   if (!started) { if (e.code === 'Enter' || e.code === 'NumpadEnter') start(true); return; }
   if (e.altKey || e.metaKey || ['F5', 'F11', 'F12', 'Escape'].includes(e.code)) return;
@@ -945,7 +963,7 @@ for (const b of document.querySelectorAll('#touch [data-act]')) b.addEventListen
 $('touch').addEventListener('contextmenu', e => e.preventDefault());
 $('help').addEventListener('click', e => { if (e.target.tagName !== 'A') $('help').classList.add('gone'); });
 canvas.addEventListener('wheel', e => { e.preventDefault(); cam.dist = clamp(cam.dist * Math.exp(e.deltaY * .0011), 650, 40000); }, { passive: false });
-canvas.addEventListener('dblclick', () => { cam.az = 0; cam.el = rad(22); cam.lookAz = cam.lookEl = 0; });
+canvas.addEventListener('dblclick', () => { if (cam.mode === 0) setView(cam.view); else { cam.az = 0; cam.el = rad(12); cam.lookAz = cam.lookEl = 0; } });
 
 /* ---------------------------------------------------------------- audio (synth, no files) */
 let AC = null, snd = null;
@@ -989,7 +1007,7 @@ function engageAutostop() {
 }
 // flight assist on or off; switching it on adopts the speed the ship already has along its nose
 function setAssist(on) {
-  assist.on = on; assist.idle = 0;
+  assist.on = on;
   if (on) assist.speed = Math.max(-60, -_a.copy(S.vel).applyQuaternion(_qi.copy(S.quat).invert()).z);
 }
 function step(h) {
@@ -1000,7 +1018,7 @@ function step(h) {
   else {
     readInput(c);
     const manual = c.fwd || c.right || c.up || c.pitch || c.yaw || c.roll;
-    if (ap.on && manual) { ap.on = false; toast('AUTOSTOP PREKINUT · ručno upravljanje'); }
+    if (ap.on && manual) { ap.on = false; toast('PORAVNANJE PREKINUTO · ručno upravljanje'); }
     if (ap.on) {
       // full stop and return to the home attitude, using the same thrusters and the same limits as manual flight
       _qi.copy(S.quat).invert(); _a.copy(S.vel).applyQuaternion(_qi);
@@ -1013,26 +1031,29 @@ function step(h) {
       if (S.vel.lengthSq() < 1e-5 && S.w.lengthSq() < 2.5e-6 && ang < 1e-3) {
         S.vel.set(0, 0, 0); S.w.set(0, 0, 0); S.quat.copy(ap.target); ap.on = false; c.fwd = c.right = c.up = c.pitch = c.yaw = c.roll = 0; toast('BROD ZAUSTAVLJEN I PORAVNAT', 'ok');
       }
-    } else if (assist.on) {
-      // flight assist: W/S move a set speed, the engines hold it along the nose, and the thrusters cancel
-      // sideways and vertical drift and any rotation you are not commanding. Same thrusters, same limits.
-      _qi.copy(S.quat).invert(); _a.copy(S.vel).applyQuaternion(_qi);
-      assist.speed = clamp(assist.speed + c.fwd * (c.fwd > 0 ? ahead : astern) * h, -60, 3e5);
-      // hands off everything: after a short beat the set speed runs down to zero and the ship brakes to a stop.
-      // Holding any control (steering alone is enough) keeps the speed.
-      assist.idle = manual ? 0 : assist.idle + h;
-      if (assist.idle > .35) assist.speed = assist.speed > 0 ? Math.max(0, assist.speed - astern * h) : Math.min(0, assist.speed + ahead * h);
-      const err = assist.speed + _a.z;   // forward speed is -z in the ship's own axes
-      c.fwd = err > 0 ? Math.min(1, err / (ahead * h)) : -Math.min(1, -err / (astern * h));
-      if (!c.right) c.right = clamp(-_a.x / (LAT * h), -1, 1);
-      if (!c.up) c.up = clamp(-_a.y / (VERT * h), -1, 1);
-      if (!c.pitch) c.pitch = clamp(-S.w.x / (ANG.x * h), -1, 1);
-      if (!c.yaw) c.yaw = clamp(-S.w.y / (ANG.y * h), -1, 1);
-      if (!c.roll) c.roll = clamp(-S.w.z / (ANG.z * h), -1, 1);
-    } else if (stab) {
-      if (!c.pitch) c.pitch = clamp(-S.w.x / (ANG.x * h), -1, 1);
-      if (!c.yaw) c.yaw = clamp(-S.w.y / (ANG.y * h), -1, 1);
-      if (!c.roll) c.roll = clamp(-S.w.z / (ANG.z * h), -1, 1);
+    } else {
+      // the three pilot aids; each does one thing, and all of them fire the same thrusters within the same limits
+      idleT = manual ? 0 : idleT + h;
+      const stopping = autoStop && idleT > .35;   // 1 · nothing has been held for a beat
+      if (assist.on || stopping) { _qi.copy(S.quat).invert(); _a.copy(S.vel).applyQuaternion(_qi); }
+      if (assist.on) {
+        // 3 · W/S move a set speed, the engines hold it along the nose, the thrusters cancel sideways and vertical drift
+        assist.speed = clamp(assist.speed + c.fwd * (c.fwd > 0 ? ahead : astern) * h, -60, 3e5);
+        if (stopping) assist.speed = assist.speed > 0 ? Math.max(0, assist.speed - astern * h) : Math.min(0, assist.speed + ahead * h);
+        const err = assist.speed + _a.z;   // forward speed is -z in the ship's own axes
+        c.fwd = err > 0 ? Math.min(1, err / (ahead * h)) : -Math.min(1, -err / (astern * h));
+        if (!c.right) c.right = clamp(-_a.x / (LAT * h), -1, 1);
+        if (!c.up) c.up = clamp(-_a.y / (VERT * h), -1, 1);
+      } else if (stopping) {
+        // 1 without the assist: every thruster axis brakes its own share of the velocity
+        c.right = clamp(-_a.x / (LAT * h), -1, 1); c.up = clamp(-_a.y / (VERT * h), -1, 1);
+        c.fwd = _a.z > 0 ? Math.min(1, _a.z / (ahead * h)) : -Math.min(1, -_a.z / (astern * h));
+      }
+      if (stab || stopping) {   // 2 · and a ship that is stopping stops turning too
+        if (!c.pitch) c.pitch = clamp(-S.w.x / (ANG.x * h), -1, 1);
+        if (!c.yaw) c.yaw = clamp(-S.w.y / (ANG.y * h), -1, 1);
+        if (!c.roll) c.roll = clamp(-S.w.z / (ANG.z * h), -1, 1);
+      }
     }
   }
   S.w.x += c.pitch * ANG.x * h; S.w.y += c.yaw * ANG.y * h; S.w.z += c.roll * ANG.z * h;
@@ -1211,7 +1232,7 @@ function toast(message, cls='', seconds=2) {
 }
 function updateFlightEvents(dt) {
   if(toastT>0){toastT-=dt;if(toastT<=0)$('toast').className='';}
-  if (touchMode) { $('tStop').classList.toggle('on', ap.on); $('tAssist').classList.toggle('on', assist.on); $('tStab').classList.toggle('on', stab || assist.on); }
+  if (touchMode) { $('tStop').classList.toggle('on', ap.on); $('tAuto').classList.toggle('on', autoStop); $('tStab').classList.toggle('on', stab); $('tAssist').classList.toggle('on', assist.on); }
   if(!berth.complete && !S.dead && S.pos.distanceTo(berth.pos)<12 && S.quat.angleTo(HOME)<rad(3) && S.vel.length()<.5 && S.w.length()<rad(.5)){
     berth.complete=true;toast('PRISTAJANJE USPJEŠNO','ok',5);
   }
@@ -1323,10 +1344,11 @@ function updateHUD(dt) {
   $('speedUnit').textContent = speed < 1000 ? 'm/s' : 'km/s';
   $('acceleration').textContent = decimal(S.acc/9.81,2)+' g';
   $('hull').textContent = Math.round(S.hull)+' %'; $('hull').className = S.hull < 35 ? 'bad' : S.hull < 70 ? 'warn' : '';
-  $('camMode').textContent = CAM_NAMES[cam.mode];
+  $('camMode').textContent = VIEWS[cam.view].name;
+  $('autoMode').textContent = autoStop ? 'UKLJ.' : 'ISKLJ.'; $('autoMode').classList.toggle('active', autoStop);
   $('assistMode').textContent = assist.on ? 'UKLJ.' : 'ISKLJ.'; $('assistMode').classList.toggle('active', assist.on);
   $('setReading').hidden = !assist.on; $('setSpeed').textContent = Math.abs(assist.speed) < 1000 ? Math.round(assist.speed) + ' m/s' : decimal(assist.speed / 1000, 2) + ' km/s';
-  $('stabMode').textContent = stab || assist.on ? 'UKLJ.' : 'ISKLJ.'; $('stabMode').classList.toggle('active', stab || assist.on);
+  $('stabMode').textContent = stab ? 'UKLJ.' : 'ISKLJ.'; $('stabMode').classList.toggle('active', stab);
   $('stopMode').textContent = ap.on ? 'KOČI I RAVNA' : 'SPREMAN'; $('stopMode').classList.toggle('active',ap.on);
   RINGS.forEach((r,i)=>{ringMarks[i].label.textContent = r.name + ' · ' + distanceText(S.pos.distanceTo(r.pos));});
   $('dockReading').hidden = berthDistance >= 2800 && !berth.complete;
@@ -1341,10 +1363,11 @@ const CONTROLS = [
   [['←', '→'], 'valjanje lijevo · desno'],
   [['Q', 'E'], 'bočni potisnici lijevo · desno, bez rotacije'],
   [['Shift', 'Ctrl'], 'potisnici gore · dolje (isto rade Space · X)'],
-  [['F'], 'autostop: potisnicima zaustavi brod i izravna ga kao na početku'],
-  [['V'], 'asistencija leta: brod ide kamo gleda nos, W · S mijenjaju brzinu; kad pustiš sve tipke, sam stane'],
-  [['T'], 'stabilizacija rotacije uključena · isključena'],
-  [['C'], 'kamera: prati brod · fiksna · most'],
+  [['1'], 'auto stop: kad pustiš sve tipke, brod se sam zaustavi'],
+  [['2'], 'stabilizacija: rotacija stane kad pustiš tipke za okretanje'],
+  [['3'], 'flight assist: brod ide kamo gleda nos i drži brzinu, W · S je mijenjaju'],
+  [['F'], 'poravnaj: potisnicima zaustavi brod i vrati ga u početni položaj'],
+  [['C'], 'kamera: iza broda · ukoso · fiksna · most'],
   [['R'], 'nova igra'],
   [['H', 'M', 'I'], 'pomoć · zvuk · obrni os nagiba'],
   [['miš'], 'povuci za pogled, kotačić za udaljenost, dvoklik centrira'],
@@ -1355,15 +1378,16 @@ const CONTROLS_TOUCH = [
   [['◀', '▶'], 'bočni potisnici lijevo · desno, bez rotacije'],
   [['▲', '▼'], 'potisnici gore · dolje'],
   [['IMPULS'], 'drži uz lijevu palicu za puni impuls (10 km/s²)'],
-  [['STOP'], 'autostop: zaustavi brod i izravna ga kao na početku'],
-  [['ASIST'], 'asistencija leta: brod ide kamo gleda nos, lijeva palica mijenja brzinu; kad pustiš sve, sam stane'],
-  [['STAB', 'KAM', 'NOVO'], 'stabilizacija rotacije · kamera · nova igra'],
+  [['AUTO STOP'], 'kad pustiš sve kontrole, brod se sam zaustavi'],
+  [['STABIL.'], 'rotacija stane kad pustiš desnu palicu i skretanje'],
+  [['ASSIST'], 'flight assist: brod ide kamo gleda nos i drži brzinu, lijeva palica je mijenja'],
+  [['PORAVNAJ'], 'zaustavi brod i vrati ga u početni položaj'],
+  [['KAM', 'NOVO'], 'kamera: iza broda · ukoso · fiksna · most; nova igra'],
   [['prst'], 'povuci po slobodnom dijelu za pogled; dva prsta za udaljenost'],
 ];
 // keyboard or touch; the switch on the start screen and K in flight both land here
 function setMode(t) {
-  touchMode = t; stab = t;   // with sticks, rotation that stops when you let go is the sane default; STAB turns it off
-  setAssist(t);              // and so is the flight assist; ASIST (or V) switches to pure physics
+  touchMode = t; autoStop = stab = t; setAssist(t);   // sticks start with all three aids on, the keyboard with none (pure physics)
   document.body.classList.toggle('touch', t);
   for (const b of document.querySelectorAll('#sw button')) b.classList.toggle('on', (b.dataset.mode === 'touch') === t);
   const list = t ? CONTROLS_TOUCH : CONTROLS;
@@ -1380,13 +1404,13 @@ function start(full, silent) {
   $('hud').hidden = false;
   document.body.classList.add('live'); layoutTouch();
   if (silent) { $('start').style.display = 'none'; }
-  cam.az = -.50; cam.el = rad(27); cam.dist = 1370; cam.frame.copy(S.quat);
+  setView(0);   // start looking along the ship from straight behind
   if (!silent) { initAudio(); if (AC && AC.state === 'suspended') AC.resume(); }
-  toast(touchMode ? 'ASIST je uključen · gumb gore desno ga gasi' : 'V uključuje asistenciju leta', '', 4.5);
+  toast(touchMode ? 'AUTO STOP, STABILIZACIJA i ASSIST su uključeni · gumbi gore desno' : 'Tipke 1 · 2 · 3: auto stop · stabilizacija · flight assist', '', 5);
   if (full && document.documentElement.requestFullscreen) {
     document.documentElement.requestFullscreen({ navigationUI: 'hide' }).then(() => {
       if (touchMode && screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(() => { });
-      if (navigator.keyboard && navigator.keyboard.lock) navigator.keyboard.lock(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'KeyR', 'KeyF', 'KeyT', 'KeyC', 'KeyH', 'KeyM', 'KeyI', 'KeyG', 'KeyV', 'KeyK', 'KeyX', 'KeyN', 'Tab']).catch(() => { });
+      if (navigator.keyboard && navigator.keyboard.lock) navigator.keyboard.lock(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'KeyR', 'KeyF', 'KeyT', 'KeyC', 'KeyH', 'KeyM', 'KeyI', 'KeyG', 'KeyV', 'KeyK', 'KeyX', 'KeyN', 'Digit1', 'Digit2', 'Digit3', 'Tab']).catch(() => { });
     }).catch(() => { });
   }
 
@@ -1404,13 +1428,13 @@ addEventListener('resize', () => {
 if (params.has('auto')) {
   start(false, true);
   (params.get('hold') || '').split(',').filter(Boolean).forEach(k => keys.add(k));
-  if (params.has('cam')) cam.mode = +params.get('cam');
+  if (params.has('cam')) setView(+params.get('cam'));   // 0 behind, 1 angled, 2 fixed, 3 bridge
   if (params.has('az')) cam.az = rad(+params.get('az'));
   if (params.has('el')) cam.el = rad(+params.get('el'));
   if (params.has('dist')) cam.dist = +params.get('dist');
   if (params.has('stab')) stab = true;
   if (params.has('pos')) S.pos.fromArray(params.get('pos').split(',').map(Number));   // &pos=0,3000,0 starts clear of the dock
-  if (params.has('assist')) setAssist(true);
+  for (const n of params.get('aids') || '') { if (n === '1') autoStop = true; if (n === '2') stab = true; if (n === '3') setAssist(true); }   // &aids=13 switches aids 1 and 3 on
   if (params.has('touchtest')) {   // ?auto&touch&touchtest: push both sticks with synthetic pointers
     const ev = (el, type, x, y, id) => el.dispatchEvent(new PointerEvent(type, { pointerId: id, clientX: x, clientY: y, bubbles: true }));
     const L = $('padL').getBoundingClientRect(), R = $('padR').getBoundingClientRect();
