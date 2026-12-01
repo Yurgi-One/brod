@@ -125,7 +125,29 @@ body.touch .keys,body.touch .modes,body.touch .ident{display:none}
 body.touch .tele{top:10px;bottom:auto;left:calc(env(safe-area-inset-left, 0px) + 12px);width:172px;padding:6px 10px}
 body.touch .tele .speed{font-size:26px;margin-bottom:3px} body.touch .tele .speed + .reading{display:none}
 body.touch .reading{padding:3px 0;font-size:10px}
-body.touch #toast{top:54px;font-size:10.5px;letter-spacing:.12em;padding:7px 14px;max-width:72vw;white-space:normal;text-align:center}
+body.touch #toast{top:54px;font-size:10.5px;letter-spacing:.12em;padding:7px 14px;max-width:46vw;white-space:normal;text-align:center}
+/* level buttons: under the ship's name on the desktop, beside the readout on a phone */
+.lvl{position:absolute;left:30px;top:78px;display:flex}
+.lvl button{pointer-events:auto;padding:6px 12px;border:1px solid var(--line);color:var(--dim);background:rgba(4,8,14,.5);font-size:11px;letter-spacing:.18em}
+.lvl button + button{border-left:0}
+.lvl button.on{color:#1a1206;background:var(--ink);border-color:var(--ink);font-weight:600;text-shadow:none}
+body.touch .lvl{left:50%;top:auto;bottom:84px;transform:translateX(-50%)}   /* between the sticks, above PORAVNAJ */
+body.touch .lvl button{height:34px;padding:0 14px;font-size:10px}
+/* arcade slider: in the mode list on the desktop, under the buttons on a phone */
+.arc{display:flex;align-items:center;justify-content:flex-end;gap:7px}
+.arc b{min-width:38px;margin-left:0}
+.arc input{pointer-events:auto;-webkit-appearance:none;appearance:none;width:112px;height:16px;margin:0;background:none;cursor:pointer}
+.arc input::-webkit-slider-runnable-track{height:2px;background:rgba(233,238,242,.4)}
+.arc input::-webkit-slider-thumb{-webkit-appearance:none;width:12px;height:12px;margin-top:-5px;border:0;border-radius:50%;background:var(--amber)}
+.arc input::-moz-range-track{height:2px;background:rgba(233,238,242,.4)}
+.arc input::-moz-range-thumb{width:12px;height:12px;border:0;border-radius:50%;background:var(--amber)}
+.arcInfo{color:#bdc9d2;font-size:10px;letter-spacing:.06em}
+.tarc{position:absolute;right:calc(env(safe-area-inset-right, 0px) + 14px);top:96px;font-size:10px;letter-spacing:.18em;color:var(--ink);text-shadow:0 0 6px #000;padding:0 12px;border-radius:15px;background:rgba(4,8,14,.6)}
+.tarc2{top:132px}
+.tarc b{color:var(--ink);font-family:var(--mono);font-weight:500;letter-spacing:0;text-align:right}
+.tarc input{width:132px;height:30px}
+.tarc input::-webkit-slider-thumb{width:20px;height:20px;margin-top:-9px}
+.tarc input::-moz-range-thumb{width:20px;height:20px}
 body.touch #proximity{top:96px;font-size:10px}
 @media (orientation:portrait){
   body.touch.live .rot{display:block}
@@ -158,8 +180,14 @@ body.touch #proximity{top:96px;font-size:10px}
     <div><kbd>2</kbd> STABILIZACIJA <b id="stabMode"></b></div>
     <div><kbd>3</kbd> FLIGHT ASSIST <b id="assistMode"></b></div>
     <div><kbd>F</kbd> PORAVNAJ <b id="stopMode"></b></div>
+    <div class="arc"><kbd>4</kbd><kbd>5</kbd> ARKADNOST <input type="range" id="arcade" min="0" max="100" step="1" value="0" aria-label="arkadnost"><b id="arcadeVal">0 %</b></div>
+    <div class="arcInfo" id="arcadeInfo"></div>
+    <div class="arc"><kbd>6</kbd><kbd>7</kbd> KOČENJE <input type="range" id="stopPower" min="0" max="10" step="1" value="0" aria-label="jačina auto stopa"><b id="stopPowerVal">0</b></div>
+    <div class="arcInfo" id="stopInfo"></div>
+    <div><kbd>M</kbd> ZVUK <b id="soundMode"></b></div>
     <div><kbd>H</kbd> POMOĆ</div>
   </div>
+  <div class="lvl" id="lvl"><button data-level="1">LVL 1</button><button data-level="2">LVL 2</button><button data-level="3">LVL 3</button></div>
   <div id="markers"></div><div id="proximity"></div>
   <div class="tele">
     <small>BRZINA</small><div class="speed"><span id="speed">0,0</span><small id="speedUnit">m/s</small></div>
@@ -168,7 +196,7 @@ body.touch #proximity{top:96px;font-size:10px}
     <div class="reading"><span>TRUP</span><b id="hull">100 %</b></div>
     <div class="reading"><span>NAJBLIŽE</span><b id="nearest">—</b></div>
     <div class="reading" id="dockReading" hidden><span>VEZ ALFA</span><b id="dockDistance"></b></div>
-    <div class="reading" id="courseReading" hidden><span>KRUGOVI</span><b id="courseCount"></b></div>
+    <div class="reading" id="courseReading" hidden><span id="courseLabel">STAZA</span><b id="courseCount"></b></div>
   </div>
   <div class="keys" id="flightKeys"></div>
 </div>
@@ -208,6 +236,8 @@ body.touch #proximity{top:96px;font-size:10px}
   <div class="tb r"><button data-hold="up" data-v="-1" aria-label="potisak dolje">▼</button><button data-hold="up" data-v="1" aria-label="potisak gore">▲</button></div>
   <div class="tb mid"><button class="pill" id="tStop" data-act="level">PORAVNAJ</button></div>
   <div class="tb top"><button id="tAuto" data-act="autostop">AUTO STOP</button><button id="tStab" data-act="stab">STABIL.</button><button id="tAssist" data-act="assist">ASSIST</button><button data-act="cam">KAM</button><button data-act="reset">NOVO</button><button data-act="help" aria-label="pomoć">?</button></div>
+  <div class="arc tarc"><span>ARKADNOST</span><input type="range" id="tArcade" min="0" max="100" step="1" value="0" aria-label="arkadnost"><b id="tArcadeVal">0 %</b></div>
+  <div class="arc tarc tarc2"><span>KOČENJE</span><input type="range" id="tStopPower" min="0" max="10" step="1" value="0" aria-label="jačina auto stopa"><b id="tStopPowerVal">0</b></div>
   <div class="rot">OKRENI MOBITEL VODORAVNO</div>
 </div>
 <div id="err"></div>
@@ -662,10 +692,12 @@ function buildDock() {
 buildDock();
 
 /* ---------------------------------------------------------------- ring course */
-// A line of hoops that leaves the dock and winds through gentle bends, climbs and descents.
-// The hoops do not stop the ship. Fly through one cleanly and it turns green; touch it and it turns red, until R.
+// A track drawn in light: six thin lines that wind through gentle bends, climbs and descents,
+// with a thin translucent hoop as a gate every few kilometres.
+// Nothing here stops the ship. A gate turns amber when it is next, green once the whole ship has passed
+// cleanly, red if the hull touched it. R clears them.
 const track = (() => {
-  const RING_R = 300, TUBE = 12, SPACING = 480, STEP = 60;
+  const RING_R = 900, TUBE = 9, SPACING = 4800, STEP = 60, RAILS = 6;
   // [length, turn rate, climb rate], in metres and radians per metre; + turns left, + pitches up
   const pieces = [
     [480, 0, 0],
@@ -680,7 +712,7 @@ const track = (() => {
   ];
   // walk the centre line in short steps
   const tangent = (a, g) => new V3(-Math.sin(a) * Math.cos(g), Math.sin(g), -Math.cos(a) * Math.cos(g));
-  let p = new V3(0, 0, -1900), psi = 0, gam = 0, s = 0;
+  let p = new V3(0, 0, -1750), psi = 0, gam = 0, s = 0;   // the track starts at the mouth of the dock
   const line = [{ p, t: tangent(psi, gam), s }];
   for (const [len, turn, climb] of pieces) {
     const n = Math.ceil(len / STEP), ds = len / n;
@@ -689,59 +721,71 @@ const track = (() => {
       line.push({ p, t: tangent(psi, gam), s });
     }
   }
-  // a hoop every SPACING metres, facing along the line
+  // a gate every SPACING metres, facing along the line
   const rings = [];
-  for (let at = 300, i = 0; at < s - 100; at += SPACING) {
+  for (let at = 100, i = 0; at < s - 100; at += SPACING) {
     while (line[i + 1].s < at) i++;
     const a = line[i], b = line[i + 1], f = (at - a.s) / (b.s - a.s);
-    rings.push({ c: a.p.clone().lerp(b.p, f), n: a.t.clone().lerp(b.t, f).normalize(), state: 0, side: undefined });
+    rings.push({ c: a.p.clone().lerp(b.p, f), n: a.t.clone().lerp(b.t, f).normalize(), s: at, state: 0, side: undefined });
   }
   const N = rings.length;
-  // state: 0 waiting, 1 the ship's centre is through but its stern is not, 2 clean pass, 3 touched
-  const COLORS = [0x79c2e8, 0xffc46b, 0x6be38f, 0xff4d21].map(hex => new THREE.Color(hex));   // waiting, next, clean, touched
-  const mesh = new THREE.InstancedMesh(new THREE.TorusGeometry(RING_R, TUBE, 12, 72), new THREE.MeshBasicMaterial({ toneMapped: false }), N);
-  const m4 = new THREE.Matrix4(), q = new Q(), one = new V3(1, 1, 1), Z = new V3(0, 0, 1);
-  rings.forEach((r, i) => mesh.setMatrixAt(i, m4.compose(r.c, q.setFromUnitVectors(Z, r.n), one)));
-  mesh.frustumCulled = false; scene.add(mesh);
 
+  // the gates: thin, see-through hoops
+  const m4 = new THREE.Matrix4(), q = new Q(), one = new V3(1, 1, 1), Z = new V3(0, 0, 1);
+  const gates = new THREE.InstancedMesh(new THREE.TorusGeometry(RING_R, TUBE, 10, 200),
+    new THREE.MeshBasicMaterial({ transparent: true, opacity: .5, depthWrite: false, toneMapped: false }), N);
+  rings.forEach((r, i) => gates.setMatrixAt(i, m4.compose(r.c, q.setFromUnitVectors(Z, r.n), one)));
+  gates.frustumCulled = false; scene.add(gates);
+
+  // the track itself: thin lines along the whole run, spaced evenly around the gates' rims
+  const rails = Array.from({ length: RAILS }, () => []), up = new V3(0, 1, 0), side = new V3(), lift = new V3();
+  for (const l of line) {
+    side.crossVectors(l.t, up).normalize(); lift.crossVectors(side, l.t);
+    rails.forEach((pts, k) => { const a = (k + .5) / RAILS * Math.PI * 2; pts.push(l.p.clone().addScaledVector(side, Math.cos(a) * RING_R).addScaledVector(lift, Math.sin(a) * RING_R)); });
+  }
+  const railMat = new THREE.LineBasicMaterial({ color: 0x9fc8e0, transparent: true, opacity: .5, depthWrite: false });
+  for (const pts of rails) { const rail = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), railMat); rail.frustumCulled = false; scene.add(rail); }
+
+  // state: 0 waiting, 1 the ship's centre is through but its stern is not, 2 clean pass, 3 touched
+  const COLORS = [0x9fdcff, 0xffc46b, 0x6be38f, 0xff4d21].map(hex => new THREE.Color(hex));   // waiting, next, clean, touched
   let next = 0, clean = 0, touched = 0;
   function paint() {
-    rings.forEach((r, i) => mesh.setColorAt(i, COLORS[r.state === 2 ? 2 : r.state === 3 ? 3 : (i === next || r.state === 1) ? 1 : 0]));
-    mesh.instanceColor.needsUpdate = true;
+    rings.forEach((r, i) => gates.setColorAt(i, COLORS[r.state === 2 ? 2 : r.state === 3 ? 3 : (i === next || r.state === 1) ? 1 : 0]));
+    gates.instanceColor.needsUpdate = true;
   }
   paint();
   function settle(i, ok) {
     next = Math.max(next, i + 1); paint();
     if (i === N - 1) toast(`STAZA GOTOVA · čisto ${clean} od ${N}`, clean === N ? 'ok' : '', 6);
-    else toast(`KRUG ${i + 1}/${N} · ${ok ? 'čisto' : 'dodir'}`, ok ? 'ok' : 'bad', 1.8);
+    else toast(`VRATA ${i + 1}/${N} · ${ok ? 'čisto' : 'dodir'}`, ok ? 'ok' : 'bad', 1.8);
   }
   return {
-    // every physics step: has the ship's centre gone through a hoop, and is any part of the hull on a rim?
+    // every physics step: has the ship's centre gone through a gate, and is any part of the hull on one?
     check() {
       for (let i = 0; i < N; i++) {
         const r = rings[i]; _l.subVectors(S.pos, r.c);
         const axial = _l.dot(r.n), dist2 = _l.lengthSq();
         if (r.state < 2) {
-          const side = axial >= 0 ? 1 : -1;
-          if (r.state === 0 && r.side !== undefined && side !== r.side && dist2 - axial * axial < RING_R * RING_R) { r.state = 1; next = Math.max(next, i); paint(); }
-          r.side = side;
+          const sign = axial >= 0 ? 1 : -1;
+          if (r.state === 0 && r.side !== undefined && sign !== r.side && dist2 - axial * axial < (RING_R - TUBE) ** 2) { r.state = 1; next = Math.max(next, i); paint(); }
+          r.side = sign;
           if (r.state === 1 && Math.abs(axial) > 620) { r.state = 2; clean++; settle(i, true); }   // the whole ship is through
         }
         if (r.state === 3 || dist2 > (RING_R + TUBE + SHIP_BR) ** 2) continue;
         for (const [hx, hy, hz, hr] of HULL) {
           _c.set(hx, hy, hz).applyQuaternion(S.quat).add(S.pos).sub(r.c);
-          const ax = _c.dot(r.n), off = Math.sqrt(Math.max(0, _c.lengthSq() - ax * ax)) - RING_R;   // distance from the hoop's centre circle, in and across its plane
+          const ax = _c.dot(r.n), off = Math.sqrt(Math.max(0, _c.lengthSq() - ax * ax)) - RING_R;   // distance from the gate's circle, in and across its plane
           if (off * off + ax * ax < (TUBE + hr) ** 2) { if (r.state === 2) clean--; r.state = 3; touched++; settle(i, false); break; }
         }
       }
     },
     reset() { next = clean = touched = 0; for (const r of rings) { r.state = 0; r.side = undefined; } paint(); },
     score: () => ({ clean, touched, total: N, started: next > 0 }),
-    // distance from a point to the nearest hoop's bounding sphere
+    // distance from a point to the nearest gate's bounding sphere
     gap(point) { let best = Infinity; for (const r of rings) best = Math.min(best, point.distanceTo(r.c)); return best - RING_R - TUBE; },
-    // would a rock of radius R at `point` sit in or against the course?
+    // would a rock of radius R at `point` sit inside the track or against it?
     blocks(point, R) {
-      const reach = RING_R + R + (R < 60 ? 40 : 150);   // pebbles may sit close, anything bigger keeps its distance
+      const reach = RING_R + TUBE + R + 40;
       for (const l of line) if (l.p.distanceToSquared(point) < reach * reach) return true;
       return false;
     },
@@ -842,8 +886,36 @@ const dustLines = new THREE.LineSegments(dustL, new THREE.LineBasicMaterial({ co
 dustPts.frustumCulled = dustLines.frustumCulled = false; scene.add(dustPts, dustLines);
 
 /* ---------------------------------------------------------------- state */
-const FULL_IMPULSE = 10000, MAIN = 40, RETRO = 18, LAT = 12, VERT = 12;           // m/s²
-const ANG = { x: rad(6), y: rad(6), z: rad(11) };            // rad/s²
+const FULL_IMPULSE = 10000;                                  // m/s²
+let MAIN = 40, RETRO = 18, LAT = 12, VERT = 12;              // m/s², set by the arcade slider
+const ANG = { x: rad(6), y: rad(6), z: rad(11) };            // rad/s², likewise
+// "Arcade" slider, 0..1: how much thrust the ship has for its size.
+//   0    the ship as built: engines 40 m/s², side thrusters 12
+//   1/3  engines 60, side thrusters 40
+//   2/3  engines 120, side thrusters 80
+//   1    engines 480, side thrusters 160
+// The up/down thrusters (Shift, Ctrl) are always 2.5 times the side ones.
+// Turning grows with the side thrusters, because the same thrusters turn the ship.
+const STOCK = { main: 40, retro: 18, thr: 12, ang: { x: rad(6), y: rad(6), z: rad(11) } };
+let arcade = 0;
+function setArcade(a) {
+  arcade = clamp(a, 0, 1);
+  const ramp = v => { const x = arcade * 3, i = Math.min(2, Math.floor(x)); return v[i] + (v[i + 1] - v[i]) * (x - i); };   // four values: at 0, 1/3, 2/3, 1
+  MAIN = STOCK.main * ramp([1, 1.5, 3, 12]);
+  LAT = STOCK.main * ramp([STOCK.thr / STOCK.main, 1, 2, 4]); VERT = 2.5 * LAT;
+  RETRO = Math.max(LAT, STOCK.retro + (MAIN - STOCK.retro) * Math.min(1, arcade * 3));   // from 1/3 up the ship brakes as hard as it accelerates
+  const k = LAT / STOCK.thr; ANG.x = STOCK.ang.x * k; ANG.y = STOCK.ang.y * k; ANG.z = STOCK.ang.z * k;
+  const pct = Math.round(arcade * 100);
+  for (const id of ['arcade', 'tArcade']) $(id).value = pct;
+  $('arcadeVal').textContent = $('tArcadeVal').textContent = pct + ' %';
+  $('arcadeInfo').textContent = 'MOTORI ' + Math.round(MAIN) + ' · BOČNO ' + Math.round(LAT) + ' · GORE/DOLJE ' + Math.round(VERT) + ' m/s² · OKRET ' + Math.round(deg(ANG.y)) + ' °/s²';
+}
+const arcadeText = () => `ARKADNOST ${Math.round(arcade * 100)} % · motori ${Math.round(MAIN)} · bočno ${Math.round(LAT)} · gore/dolje ${Math.round(VERT)} m/s²`;
+for (const id of ['arcade', 'tArcade']) {
+  $(id).addEventListener('input', e => setArcade(e.target.value / 100));
+  $(id).addEventListener('change', e => { e.target.blur(); toast(arcadeText(), '', 2.5); });   // give the keyboard back to the ship
+}
+setArcade(0);
 const INERTIA = { x: 75000, y: 82000, z: 10800 }, REST = .25; // per unit mass
 const HULL = ship.colliders;
 const SHIP_BR = Math.max(...HULL.map(([x,y,z,r]) => Math.hypot(x,y,z) + r));
@@ -857,6 +929,24 @@ const ap = { on: false, target: new Q() }, HOME = new Q();
 //   3 flight assist - the ship goes where the nose points and holds `speed` along it
 const assist = { on: false, speed: 0 };
 let autoStop = false, idleT = 0;
+// How quickly auto stop brings the ship to rest: a slider 0..10. At 0 it has only the ship's own thrusters,
+// so a fast ship takes a long time. Above that it stops within a set time, however fast the ship was going.
+const STOP_TIMES = [0, 10, 8, 6, 5, 4, 3, 2, 1.5, 1, .5];   // seconds for each slider step; 0 = no time limit
+let stopPower = 0, stopTime = 0;
+const stopNeed = { on: false, t: 0, lin: 0, ang: 0 };   // the stop in progress: seconds since it began, and the speed and spin it began with
+function setStopPower(n) {
+  stopPower = clamp(Math.round(n), 0, 10); stopTime = STOP_TIMES[stopPower]; stopNeed.on = false;
+  const secs = String(stopTime).replace('.', ',') + ' s';
+  for (const id of ['stopPower', 'tStopPower']) $(id).value = stopPower;
+  $('stopPowerVal').textContent = $('tStopPowerVal').textContent = stopPower ? secs : '—';
+  $('stopInfo').textContent = stopPower ? 'AUTO STOP ZAUSTAVI BROD ZA NAJVIŠE ' + secs : 'AUTO STOP KOČI SAMO POTISNICIMA';
+}
+const stopText = () => 'AUTO STOP · ' + (stopPower ? 'brod stane za najviše ' + String(stopTime).replace('.', ',') + ' s' : 'koči samo potisnicima broda');
+for (const id of ['stopPower', 'tStopPower']) {
+  $(id).addEventListener('input', e => setStopPower(+e.target.value));
+  $(id).addEventListener('change', e => { e.target.blur(); toast(stopText(), '', 2.5); });   // give the keyboard back to the ship
+}
+setStopPower(0);
 let stab = false, invertPitch = false, started = false, muted = false, time = 0;
 const cam = { view: 0, mode: 0, az: 0, el: rad(12), dist: 1500, frame: new Q(), lookAz: 0, lookEl: 0, shift: new V3(), trauma: 0 };
 const keys = new Set();
@@ -881,6 +971,8 @@ function reset() {
   for (const r of RINGS) r.side = undefined;
   berth.complete = false;
   track.reset(); assist.speed = 0;
+  arena.reset(); if (level === 2) S.pos.copy(LEVEL2_START);
+  race.reset(); if (level === 3) S.pos.copy(LEVEL3_START);
   for (const m of ship.lit) m.emissiveIntensity = m.userData.e0 ?? (m.userData.e0 = m.emissiveIntensity);
   toast('NOVA IGRA', '', 1.6);
 }
@@ -901,14 +993,19 @@ const ACT = {
   level() { if (S.dead) return; if (ap.on) ap.on = false; else engageAutostop(); toast(ap.on ? 'PORAVNAJ · potisnici zaustavljaju i ravnaju brod' : 'PORAVNANJE ISKLJUČENO'); },
   autostop() { autoStop = !autoStop; idleT = 0; toast(autoStop ? 'AUTO STOP UKLJUČEN · kad pustiš sve kontrole, brod stane' : 'AUTO STOP ISKLJUČEN', '', 3); },
   stab() { stab = !stab; toast(stab ? 'STABILIZACIJA UKLJUČENA · rotacija stane kad pustiš okretanje' : 'STABILIZACIJA ISKLJUČENA', '', 3); },
+  arcadeDown() { setArcade(Math.round(arcade * 6 - 1) / 6); toast(arcadeText(), '', 2.5); },   // six steps across the slider
+  arcadeUp() { setArcade(Math.round(arcade * 6 + 1) / 6); toast(arcadeText(), '', 2.5); },
+  stopDown() { setStopPower(stopPower - 1); toast(stopText(), '', 2.5); },
+  stopUp() { setStopPower(stopPower + 1); toast(stopText(), '', 2.5); },
   assist() { setAssist(!assist.on); toast(assist.on ? 'FLIGHT ASSIST UKLJUČEN · brod ide kamo gleda nos i drži brzinu' : 'FLIGHT ASSIST ISKLJUČEN', '', 3); },
   cam() { setView((cam.view + 1) % VIEWS.length); toast('KAMERA · ' + VIEWS[cam.view].name, '', 1.6); },
   help() { $('help').classList.toggle('gone'); },
   mute() { muted = !muted; if (snd) snd.master.gain.value = muted ? 0 : .5; toast(muted ? 'ZVUK ISKLJUČEN' : 'ZVUK UKLJUČEN', '', 1.4); },
   invert() { invertPitch = !invertPitch; toast(invertPitch ? 'NAGIB OBRNUT · ↑ diže nos' : 'NAGIB · ↑ spušta nos', '', 1.8); },
+  stage() { setLevel(level % 3 + 1); },
   mode() { setMode(!touchMode); toast(touchMode ? 'UPRAVLJANJE · DODIR' : 'UPRAVLJANJE · TIPKOVNICA', '', 1.6); },
 };
-const KEYMAP = { KeyR: 'reset', KeyF: 'level', Digit1: 'autostop', Digit2: 'stab', Digit3: 'assist', Numpad1: 'autostop', Numpad2: 'stab', Numpad3: 'assist', KeyC: 'cam', KeyH: 'help', KeyM: 'mute', KeyI: 'invert', KeyK: 'mode' };
+const KEYMAP = { KeyR: 'reset', KeyF: 'level', Digit1: 'autostop', Digit2: 'stab', Digit3: 'assist', Numpad1: 'autostop', Numpad2: 'stab', Numpad3: 'assist', Digit4: 'arcadeDown', Digit5: 'arcadeUp', Numpad4: 'arcadeDown', Numpad5: 'arcadeUp', Digit6: 'stopDown', Digit7: 'stopUp', Numpad6: 'stopDown', Numpad7: 'stopUp', KeyC: 'cam', KeyH: 'help', KeyM: 'mute', KeyI: 'invert', KeyK: 'mode', KeyL: 'stage' };
 addEventListener('keydown', e => {
   if (!started) { if (e.code === 'Enter' || e.code === 'NumpadEnter') start(true); return; }
   if (e.altKey || e.metaKey || ['F5', 'F11', 'F12', 'Escape'].includes(e.code)) return;
@@ -984,9 +1081,14 @@ function initAudio() {
   const f2 = AC.createBiquadFilter(); f2.type = 'bandpass'; f2.frequency.value = 1500; f2.Q.value = .6; const g2 = AC.createGain(); g2.gain.value = 0; noise().connect(f2).connect(g2).connect(master);
   snd = { master, g1, go, g2, f1, buf };
 }
+// Browsers pause an audio context on their own (tab in the background, a change of output device, a long idle spell)
+// and only let it start again from a key press or a click, so every one of those asks for it back.
+function wakeAudio() { if (AC && AC.state !== 'running' && AC.state !== 'closed') AC.resume().catch(() => { }); }
+for (const type of ['keydown', 'pointerdown']) addEventListener(type, wakeAudio, true);
 function updateAudio() {
   if (!snd) return; const t = AC.currentTime, m = TH.main.level, r = TH.retro.level; let rc = 0;
   for (const k in TH) if (k !== 'main' && k !== 'retro') rc = Math.max(rc, TH[k].level);
+  if (!Number.isFinite(m + r + rc)) return;
   snd.g1.gain.setTargetAtTime(m * .95 + r * .4, t, .08); snd.f1.frequency.setTargetAtTime(75 + m * 150 + r * 90, t, .1);
   snd.go.gain.setTargetAtTime(m * .22, t, .1); snd.g2.gain.setTargetAtTime(rc * .09, t, .04);
 }
@@ -1037,27 +1139,43 @@ function step(h) {
         S.vel.set(0, 0, 0); S.w.set(0, 0, 0); S.quat.copy(ap.target); ap.on = false; c.fwd = c.right = c.up = c.pitch = c.yaw = c.roll = 0; toast('BROD ZAUSTAVLJEN I PORAVNAT', 'ok');
       }
     } else {
-      // the three pilot aids; each does one thing, and all of them fire the same thrusters within the same limits
+      // the three pilot aids; each does one thing. They fire the ship's own thrusters within their limits,
+      // except that a stopping ship brakes harder than that when the KOČENJE slider sets a time to stop in.
       idleT = manual ? 0 : idleT + h;
       const stopping = autoStop && idleT > .35;   // 1 · nothing has been held for a beat
+      if (!stopping || (S.vel.lengthSq() < 1e-6 && S.w.lengthSq() < 1e-10)) stopNeed.on = false;
+      else if (!stopNeed.on) { stopNeed.on = true; stopNeed.t = 0; stopNeed.lin = S.vel.length(); stopNeed.ang = S.w.length(); }   // a stop begins
+      // With a time set, speed and spin follow a curve from what the stop began with down to zero at that time:
+      // steep at first and ever gentler, so the ship sheds most of its speed early and settles softly.
+      let curve = -1;   // share of the starting speed the curve allows right now; -1 = no curve, thrusters only
+      if (stopNeed.on && stopTime) { stopNeed.t += h; curve = Math.pow(Math.max(0, 1 - stopNeed.t / stopTime), 3); }
+      const cancel = (v, limit) => clamp(-v / (limit * h), -1, 1);   // the thruster command that cancels speed v on one axis
+      const harder = (a, b) => Math.abs(b) > Math.abs(a) ? b : a;
       if (assist.on || stopping) { _qi.copy(S.quat).invert(); _a.copy(S.vel).applyQuaternion(_qi); }
-      if (assist.on) {
+      if (stopping) {
+        // 1 · every thruster axis brakes its own share of the velocity
+        c.right = cancel(_a.x, LAT); c.up = cancel(_a.y, VERT); c.fwd = -cancel(_a.z, _a.z > 0 ? ahead : astern);
+        const sp = _a.length(), over = curve < 0 ? 0 : sp - stopNeed.lin * curve;
+        if (over > 0) {   // still above the curve: brake past the thrusters by exactly the excess
+          const k = over / (sp * h);
+          c.right = harder(c.right, -_a.x * k / LAT); c.up = harder(c.up, -_a.y * k / VERT);
+          c.fwd = harder(c.fwd, _a.z * k / (_a.z > 0 ? ahead : astern));
+        }
+        if (assist.on) assist.speed = clamp(-_a.z, -60, 3e5);   // the assist picks up from whatever speed is left
+      } else if (assist.on) {
         // 3 · W/S move a set speed, the engines hold it along the nose, the thrusters cancel sideways and vertical drift
         assist.speed = clamp(assist.speed + c.fwd * (c.fwd > 0 ? ahead : astern) * h, -60, 3e5);
-        if (stopping) assist.speed = assist.speed > 0 ? Math.max(0, assist.speed - astern * h) : Math.min(0, assist.speed + ahead * h);
         const err = assist.speed + _a.z;   // forward speed is -z in the ship's own axes
         c.fwd = err > 0 ? Math.min(1, err / (ahead * h)) : -Math.min(1, -err / (astern * h));
-        if (!c.right) c.right = clamp(-_a.x / (LAT * h), -1, 1);
-        if (!c.up) c.up = clamp(-_a.y / (VERT * h), -1, 1);
-      } else if (stopping) {
-        // 1 without the assist: every thruster axis brakes its own share of the velocity
-        c.right = clamp(-_a.x / (LAT * h), -1, 1); c.up = clamp(-_a.y / (VERT * h), -1, 1);
-        c.fwd = _a.z > 0 ? Math.min(1, _a.z / (ahead * h)) : -Math.min(1, -_a.z / (astern * h));
+        if (!c.right) c.right = cancel(_a.x, LAT);
+        if (!c.up) c.up = cancel(_a.y, VERT);
       }
       if (stab || stopping) {   // 2 · and a ship that is stopping stops turning too
-        if (!c.pitch) c.pitch = clamp(-S.w.x / (ANG.x * h), -1, 1);
-        if (!c.yaw) c.yaw = clamp(-S.w.y / (ANG.y * h), -1, 1);
-        if (!c.roll) c.roll = clamp(-S.w.z / (ANG.z * h), -1, 1);
+        if (!c.pitch) c.pitch = cancel(S.w.x, ANG.x);
+        if (!c.yaw) c.yaw = cancel(S.w.y, ANG.y);
+        if (!c.roll) c.roll = cancel(S.w.z, ANG.z);
+        const spin = S.w.length(), over = !stopping || curve < 0 ? 0 : spin - stopNeed.ang * curve;
+        if (over > 0) { const k = over / (spin * h); c.pitch = harder(c.pitch, -S.w.x * k / ANG.x); c.yaw = harder(c.yaw, -S.w.y * k / ANG.y); c.roll = harder(c.roll, -S.w.z * k / ANG.z); }
       }
     }
   }
@@ -1116,6 +1234,8 @@ function dockCollisions() {
 function collisions() {
   dockCollisions();
   track.check();
+  arena.collide(); if (S.dead) return;
+  race.check();
   for (const a of AST) {
     const dx = a.pos.x - S.pos.x, dy = a.pos.y - S.pos.y, dz = a.pos.z - S.pos.z, lim = a.R + SHIP_BR;
     if (dx * dx + dy * dy + dz * dz > lim * lim) continue;
@@ -1136,6 +1256,7 @@ function collisions() {
   }
 }
 function simulate(dt) {
+  arena.update(dt); race.update(dt);
   // Subdivide only the stretches within reach of an obstacle at impulse speed.
   let remaining = dt;
   while (remaining > 1e-8) {
@@ -1143,7 +1264,7 @@ function simulate(dt) {
     let stride = travel;
     if (travel > 12 && !S.dead) {
       for (const box of dock.boxes) stride = Math.min(stride, box.distanceToPoint(S.pos) - SHIP_BR);
-      stride = Math.min(stride, track.gap(S.pos) - SHIP_BR);
+      stride = Math.min(stride, track.gap(S.pos) - SHIP_BR, arena.gap(S.pos) - SHIP_BR, race.gap(S.pos) - SHIP_BR);
       for (const a of AST) stride = Math.min(stride, S.pos.distanceTo(a.pos) - a.R - SHIP_BR);
       for (const r of RINGS) stride = Math.min(stride, S.pos.distanceTo(r.pos) - r.R - r.tube - SHIP_BR);
     }
@@ -1170,7 +1291,8 @@ function updateThrusters(dt) {
     wRB: P(c.roll), wLT: P(c.roll), wLB: P(-c.roll), wRT: P(-c.roll)
   };
   for (const k in TH) {
-    const t = TH[k], target = live ? tg[k] : 0; t.level += (target - t.level) * Math.min(1, dt * (target > t.level ? 22 : 9));
+    const t = TH[k], target = live ? Math.min(1.5, tg[k] || 0) : 0;   // hard auto-stop braking asks for more than full thrust; the plumes only grow so far
+    if (!Number.isFinite(t.level)) t.level = 0;   // one bad value must not silence the engines and hide the plumes for good t.level += (target - t.level) * Math.min(1, dt * (target > t.level ? 22 : 9));
     for (const p of t.plumes) {
       const on = t.level > .015; p.mesh.visible = on; if (!on) continue;
       const fl = .9 + .1 * Math.sin(time * 47 + p.ph) + .06 * Math.sin(time * 113 + p.ph * 3);
@@ -1300,6 +1422,261 @@ for (const sphere of HULL) {
 const obstacles = [
   ...dock.boxes.map(box=>({box,name:'dok'})), ...RINGS.map(ring=>({ring,name:'prsten'})), ...AST.map(rock=>({rock,name:'asteroid'}))
 ];
+
+/* ---------------------------------------------------------------- level 2: the corridor */
+// Level 1 is the dock, the berth and the light track. Level 2 is a fixed course, identical on every run:
+// a wide, low corridor with see-through walls. Four pairs of big rocks stand in it with one tight gap each,
+// then five rocks come down the corridor at the ship one after another, and then there is a finish line.
+// The walls are virtual: they hold the ship in without damage. The rocks are real.
+const LEVEL2_START = new V3(0, 7000, 0);
+let level = 1;
+const arena = (() => {
+  // all lengths in metres; distances are measured down the corridor from the start
+  const C = LEVEL2_START, HW = 1100, HH = 320, BACK = 900, END = 13200, FINISH = 12600;
+  // gates: [distance, centre of the gap, then each rock as [x, radius]]. The gaps are 630, 540, 530 and 490 m; the ship is 378 m across.
+  const GATES = [
+    [1400, 65, [-650, 400], [760, 380]],
+    [3300, -130, [-780, 380], [620, 480]],
+    [5200, 305, [-420, 460], [900, 330]],
+    [7100, -335, [360, 450], [-880, 300]],
+  ];
+  // the train: [x, radius] of each rock, laid out so that every one forces a move of a few hundred metres
+  const TRAIN = [[-500, 250], [150, 250], [-450, 250], [250, 250], [-250, 300]];
+  const TRAIN_FROM = 7800, TRAIN_LEAD = 2200, TRAIN_GAP = 2600, TRAIN_SPEED = 130, TRAIN_STOPS = 7700;
+
+  // a seeded generator only decides how each rock is turned and tinted, so the layout never changes
+  const rnd = mulberry32(4242), rocks = [];
+  const add = (x, y, d, R, car = -1) => rocks.push({
+    home: new V3(C.x + x, C.y + y, C.z - d), pos: new V3(1e7, 1e7, 1e7), vel: new V3(), R, car, on: false,
+    q: new Q().setFromEuler(new THREE.Euler(rnd() * 6.3, rnd() * 6.3, rnd() * 6.3)), axis: new V3(rnd() - .5, rnd() - .5, rnd() - .5).normalize(), w: .01 + .03 * rnd()
+  });
+  for (const [d, , ...pair] of GATES) pair.forEach(([x, R], i) => add(x, i ? 40 : -40, d, R));
+  TRAIN.forEach(([x, R], car) => add(x, 0, TRAIN_FROM + TRAIN_LEAD + car * TRAIN_GAP, R, car));
+  const mesh = new THREE.InstancedMesh(makeAsteroidGeo(977, 16), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0 }), rocks.length);
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); mesh.frustumCulled = false;
+  const tint = new THREE.Color(); rocks.forEach((r, i) => mesh.setColorAt(i, tint.setHSL(.06 + .03 * rnd(), .1, .36 + .14 * rnd())));
+  for (const r of rocks) obstacles.push({ rock: r, name: 'stijena' });   // so the clearance readout sees them
+
+  // the corridor: see-through walls with a 200 m grid, and a green veil at the finish
+  const group = new THREE.Group(), LENGTH = BACK + END, zMid = C.z + (BACK - END) / 2;
+  const grid = document.createElement('canvas'); grid.width = grid.height = 256;
+  { const g = grid.getContext('2d'); g.fillStyle = 'rgba(120,185,255,.10)'; g.fillRect(0, 0, 256, 256); g.fillStyle = 'rgba(175,220,255,.9)'; g.fillRect(0, 0, 256, 3); g.fillRect(0, 0, 3, 256); }
+  const wall = (w, h, rx, ry, x, y) => {
+    const mat = new THREE.MeshBasicMaterial({ map: canvasTex(grid, w / 200, h / 200), transparent: true, opacity: .5, side: THREE.DoubleSide, depthWrite: false, toneMapped: false });
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat); m.rotation.set(rx, ry, 0); m.position.set(C.x + x, C.y + y, zMid); group.add(m); return mat;
+  };
+  const mats = [wall(LENGTH, 2 * HH, 0, Math.PI / 2, HW, 0), wall(LENGTH, 2 * HH, 0, Math.PI / 2, -HW, 0),
+    wall(2 * HW, LENGTH, Math.PI / 2, 0, 0, HH), wall(2 * HW, LENGTH, Math.PI / 2, 0, 0, -HH)];   // right, left, top, bottom
+  const REST = [.5, .5, 0, .5];   // the ceiling stays out of the chase camera's way until the ship is near it
+  const fz = C.z - FINISH, corners = [[-HW, -HH], [HW, -HH], [HW, HH], [-HW, HH]].map(([x, y]) => new V3(C.x + x, C.y + y, fz));
+  group.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(corners), new THREE.LineBasicMaterial({ color: 0x6be38f })));
+  const veil = new THREE.Mesh(new THREE.PlaneGeometry(2 * HW, 2 * HH), new THREE.MeshBasicMaterial({ color: 0x6be38f, transparent: true, opacity: .14, side: THREE.DoubleSide, depthWrite: false, toneMapped: false }));
+  veil.position.set(C.x, C.y, fz); group.add(veil);
+  group.visible = mesh.visible = false; scene.add(group, mesh);
+
+  const goal = makeMarker('dock', ''), warn = Array.from({ length: 2 }, () => makeMarker('ret', ''));
+  const m4 = new THREE.Matrix4(), turn = new Q(), size = new V3(), aim = new V3(), near = [0, 0, 0, 0];
+  let clock = 0, trainOn = false, done = false;
+  const along = () => C.z - S.pos.z;   // how far down the corridor the ship is
+  const clockText = () => { const t = Math.floor(clock); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
+
+  // the walls: push the hull back inside and take away the speed into the wall, nothing else
+  function confine() {
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;   // the hull's extent across the corridor
+    for (const [hx, hy, hz, hr] of HULL) {
+      _c.set(hx, hy, hz).applyQuaternion(S.quat).add(S.pos);
+      x0 = Math.min(x0, _c.x - hr); x1 = Math.max(x1, _c.x + hr); y0 = Math.min(y0, _c.y - hr); y1 = Math.max(y1, _c.y + hr);
+    }
+    const room = [C.x + HW - x1, x0 - (C.x - HW), C.y + HH - y1, y0 - (C.y - HH)];   // right, left, top, bottom
+    room.forEach((g, i) => { near[i] = clamp(1 - g / 200, 0, 1); });
+    if (room[0] < 0) { S.pos.x += room[0]; if (S.vel.x > 0) S.vel.x = 0; }
+    if (room[1] < 0) { S.pos.x -= room[1]; if (S.vel.x < 0) S.vel.x = 0; }
+    if (room[2] < 0) { S.pos.y += room[2]; if (S.vel.y > 0) S.vel.y = 0; }
+    if (room[3] < 0) { S.pos.y -= room[3]; if (S.vel.y < 0) S.vel.y = 0; }
+    const out = S.pos.z - (C.z + BACK - 600); if (out > 0) { S.pos.z -= out; if (S.vel.z > 0) S.vel.z = 0; }   // and no backing out of the start
+  }
+  return {
+    // once per frame: the clock, the train, the finish line, and where every rock is drawn
+    update(dt) {
+      if (level !== 2) return;
+      if (!done && !S.dead) clock += dt;
+      if (!trainOn && !S.dead && along() > TRAIN_FROM) {
+        trainOn = true; toast('PET STIJENA DOLAZI NIZ HODNIK', 'bad', 3);
+        for (const r of rocks) if (r.car >= 0) { r.on = true; r.pos.copy(r.home); r.vel.set(0, 0, TRAIN_SPEED); }
+      }
+      rocks.forEach((r, i) => {
+        if (r.on) {
+          r.pos.addScaledVector(r.vel, dt); r.q.premultiply(turn.setFromAxisAngle(r.axis, r.w * dt));
+          if (r.car >= 0 && r.pos.z > C.z - TRAIN_STOPS) { r.on = false; r.pos.set(1e7, 1e7, 1e7); }   // the train ends short of the last gate
+        }
+        mesh.setMatrixAt(i, m4.compose(r.pos, r.q, size.setScalar(r.on ? r.R : 0)));
+      });
+      mesh.instanceMatrix.needsUpdate = true;
+      mats.forEach((m, i) => { m.opacity = REST[i] + (.95 - REST[i]) * near[i]; });   // a wall brightens as the hull nears it
+      if (!done && !S.dead && along() > FINISH) { done = true; toast(`LVL 2 GOTOVO · ${clockText()} · trup ${Math.round(S.hull)} %`, 'ok', 8); }
+    },
+    // every physics step: the walls, then the rocks, each measured in its own frame so a moving rock's speed counts
+    collide() {
+      if (level !== 2) return;
+      if (along() < END) confine(); else near.fill(0);
+      for (const r of rocks) {
+        if (!r.on) continue;
+        const lim = r.R + SHIP_BR; if (r.pos.distanceToSquared(S.pos) > lim * lim) continue;
+        for (const hs of HULL) {
+          _c.set(hs[0], hs[1], hs[2]).applyQuaternion(S.quat).add(S.pos); _n.subVectors(_c, r.pos);
+          const d = _n.length() || 1e-6, pen = r.R + hs[3] - d;
+          if (pen > 0) { _n.multiplyScalar(1 / d); _ct.copy(_c).addScaledVector(_n, -hs[3]); S.vel.sub(r.vel); resolve(_ct, _n, pen); S.vel.add(r.vel); if (S.dead) return; }
+        }
+      }
+    },
+    gap(point) { let best = Infinity; if (level === 2) for (const r of rocks) if (r.on) best = Math.min(best, point.distanceTo(r.pos) - r.R); return best; },
+    // green marker on the next gap (then on the finish), red ones with seconds on the two nearest rocks of the train
+    mark() {
+      const show = level === 2 && !S.dead, dz = along();
+      const gate = show && !done ? GATES.findIndex(g => dz < g[0] + 300) : -1;
+      if (gate >= 0) { const g = GATES[gate]; projectMarker(goal, aim.set(C.x + g[1], C.y, C.z - g[0]), true); goal.label.textContent = `PROLAZ ${gate + 1}/${GATES.length} · ${distanceText(Math.max(0, g[0] - dz))}`; }
+      else if (show && !done) { projectMarker(goal, aim.set(C.x, C.y, fz), true); goal.label.textContent = 'CILJ · ' + distanceText(Math.max(0, FINISH - dz)); }
+      else goal.el.hidden = true;
+      const coming = show ? rocks.filter(r => r.on && r.car >= 0 && r.pos.z < S.pos.z).sort((a, b) => b.pos.z - a.pos.z) : [];
+      warn.forEach((m, i) => {
+        const r = coming[i]; if (!r) { m.el.hidden = true; return; }
+        projectMarker(m, r.pos, true); m.label.textContent = 'STIJENA · ' + Math.max(0, Math.round((S.pos.z - r.pos.z - r.R) / Math.max(1, TRAIN_SPEED - S.vel.z))) + ' s';
+      });
+    },
+    // back to the start of the level: gates in place, the train waiting, the clock at zero
+    reset() {
+      clock = 0; trainOn = done = false; near.fill(0); group.visible = mesh.visible = level === 2;
+      for (const r of rocks) { r.on = level === 2 && r.car < 0; r.vel.set(0, 0, 0); if (r.on) r.pos.copy(r.home); else r.pos.set(1e7, 1e7, 1e7); }
+    },
+    score: () => (done ? 'GOTOVO' : decimal(clamp(along(), 0, FINISH) / 1000, 1) + ' km') + ' · ' + clockText(),
+  };
+})();
+/* ---------------------------------------------------------------- level 3: the pylon race */
+// A time trial in the style of an air race, identical on every run: twelve gates, each a pair of tall striped
+// pylons, on a course that weaves left and right and climbs and dives. Fly between the pylons and below their
+// tips, in order; the clock runs from the first gate to the last.
+// Nothing here damages the ship: a pylon the hull touches collapses and costs 3 s, a gate flown around costs 2 s.
+const LEVEL3_START = new V3(0, -7000, 0);
+const race = (() => {
+  const C = LEVEL3_START, GAP = 700, H = 520, R_BASE = 70, R_TIP = 12, HIT = 3, MISS = 2;
+  // gate centres: [x, y, distance down the course], in metres from the start
+  const POINTS = [[0, 0, 1500], [250, 120, 2900], [520, 330, 4300], [420, 520, 5700], [120, 380, 7100], [-200, 120, 8500],
+    [-480, -160, 9900], [-420, -400, 11300], [-120, -300, 12700], [200, -60, 14100], [300, 180, 15500], [0, 0, 16900]];
+  const centres = POINTS.map(([x, y, d]) => new V3(C.x + x, C.y + y, C.z - d)), N = centres.length;
+  const gates = centres.map((c, i) => {
+    // a gate faces along the course, from the gate before it (or the start) to the gate after it, and stands upright
+    const n = new V3().subVectors(centres[Math.min(i + 1, N - 1)], i ? centres[i - 1] : C).setY(0).normalize();
+    const side = new V3(-n.z, 0, n.x);   // to the right of the direction of travel
+    const pair = [-1, 1].map(s => ({ base: c.clone().addScaledVector(side, s * GAP / 2).setY(c.y - H / 2), down: false, tall: 1 }));
+    return { c, n, side, pylons: pair, state: 0, was: undefined };   // state: 0 waiting, 1 flown cleanly, 2 missed
+  });
+  const pylons = gates.flatMap(g => g.pylons);   // pylon i belongs to gate i >> 1
+
+  const m4 = new THREE.Matrix4(), UP = new V3(0, 1, 0), unit = new Q(), size = new V3(), spot = new V3();
+  const group = new THREE.Group();
+  const stripes = document.createElement('canvas'); stripes.width = 32; stripes.height = 512;
+  { const g = stripes.getContext('2d'); g.fillStyle = '#f3f2ec'; g.fillRect(0, 0, 32, 512); g.fillStyle = '#d6202a';
+    for (const [from, to] of [[0, .08], [.3, .38], [.62, .7], [.88, 1]]) g.fillRect(0, (1 - to) * 512, 32, (to - from) * 512); }   // red bands by height, 0 at the base
+  const skin = canvasTex(stripes);
+  const coneGeo = new THREE.CylinderGeometry(R_TIP, R_BASE, H, 28, 1); coneGeo.translate(0, H / 2, 0);   // base at the origin
+  const cones = new THREE.InstancedMesh(coneGeo, new THREE.MeshStandardMaterial({ map: skin, emissive: 0xffffff, emissiveMap: skin, emissiveIntensity: .3, roughness: .8 }), pylons.length);
+  const lamps = new THREE.InstancedMesh(new THREE.SphereGeometry(20, 16, 10), new THREE.MeshBasicMaterial({ toneMapped: false }), pylons.length);   // one on each tip, showing the gate's state
+  for (const mesh of [cones, lamps]) { mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); mesh.frustumCulled = false; group.add(mesh); }
+  // a banner above the first and the last gate, facing the approaching ship
+  const banner = (gate, draw) => {
+    const c = document.createElement('canvas'); c.width = 1024; c.height = 96; draw(c.getContext('2d'));
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(GAP, GAP * 96 / 1024), new THREE.MeshBasicMaterial({ map: canvasTex(c), side: THREE.DoubleSide, toneMapped: false }));
+    m.position.copy(gate.c).setY(gate.c.y + H / 2 + 70); m.quaternion.setFromRotationMatrix(m4.makeBasis(gate.side, UP, new V3().crossVectors(gate.side, UP))); group.add(m);
+  };
+  banner(gates[0], g => { g.fillStyle = '#101820'; g.fillRect(0, 0, 1024, 96); g.fillStyle = '#f3f2ec'; g.font = 'bold 74px Arial'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('S T A R T', 512, 52); });
+  banner(gates[N - 1], g => { for (let x = 0; x < 22; x++) for (let y = 0; y < 2; y++) { g.fillStyle = (x + y) % 2 ? '#101820' : '#f3f2ec'; g.fillRect(x * 48, y * 48, 48, 48); } });
+  // a faint line through the middle of every gate
+  const guide = new THREE.Line(new THREE.BufferGeometry().setFromPoints(new THREE.CatmullRomCurve3([C.clone(), ...centres]).getPoints(240)),
+    new THREE.LineBasicMaterial({ color: 0x9fc8e0, transparent: true, opacity: .4, depthWrite: false }));
+  guide.frustumCulled = false; group.add(guide);
+  group.visible = false; scene.add(group);
+
+  const LAMP = [0x9fdcff, 0xffc46b, 0x6be38f, 0xff4d21].map(hex => new THREE.Color(hex));   // waiting, next, clean, down or missed
+  const goal = makeMarker('dock', '');
+  let next = 0, clock = 0, running = false, done = false, penalty = 0, record = 0;
+  const place = i => {
+    const p = pylons[i];
+    cones.setMatrixAt(i, m4.compose(p.base, unit, size.set(1, p.tall, 1)));
+    lamps.setMatrixAt(i, m4.compose(spot.copy(p.base).setY(p.base.y + H * p.tall + 24), unit, size.set(1, 1, 1)));
+    cones.instanceMatrix.needsUpdate = lamps.instanceMatrix.needsUpdate = true;
+  };
+  function paint() {
+    pylons.forEach((p, i) => { const g = gates[i >> 1]; lamps.setColorAt(i, LAMP[p.down || g.state === 2 ? 3 : g.state === 1 ? 2 : (i >> 1) === next && !done ? 1 : 0]); });
+    lamps.instanceColor.needsUpdate = true;
+  }
+  const timeText = t => { const d = Math.floor(t * 10); return Math.floor(d / 600) + ':' + String(Math.floor(d / 10) % 60).padStart(2, '0') + ',' + d % 10; };
+  // the ship has gone through (or round) the next gate
+  function pass(g, clean) {
+    if (next === 0) { running = true; clock = 0; }   // the clock starts at the first gate
+    g.state = clean ? 1 : 2; if (!clean) penalty += MISS;
+    next++;
+    if (next === N) {
+      done = true; running = false;
+      const total = clock + penalty, before = record; if (!before || total < before) record = total;
+      toast(`LVL 3 GOTOVO · ${timeText(clock)}${penalty ? ' + ' + penalty + ' s kazne = ' + timeText(total) : ''}${!before ? '' : total < before ? ' · novi rekord' : ' · rekord ' + timeText(before)}`, 'ok', 9);
+    } else toast(clean ? `VRATA ${next}/${N}` : `VRATA ${next}/${N} PROMAŠENA · +${MISS} s`, clean ? 'ok' : 'bad', 1.6);
+    paint();
+  }
+  return {
+    // every physics step: has the hull touched a pylon, and has the ship's centre crossed the plane of the next gate?
+    check() {
+      if (level !== 3 || done || S.dead) return;
+      for (const p of pylons) {
+        if (p.down) continue;
+        const far = SHIP_BR + R_BASE; if (Math.abs(S.pos.x - p.base.x) > far || Math.abs(S.pos.z - p.base.z) > far) continue;
+        for (const [hx, hy, hz, hr] of HULL) {
+          _c.set(hx, hy, hz).applyQuaternion(S.quat).add(S.pos);
+          const up = _c.y - p.base.y; if (up < -hr || up > H + hr) continue;
+          const reach = R_BASE + (R_TIP - R_BASE) * clamp(up / H, 0, 1) + hr, dx = _c.x - p.base.x, dz = _c.z - p.base.z;   // the pylon narrows towards its tip
+          if (dx * dx + dz * dz < reach * reach) { p.down = true; penalty += HIT; paint(); toast(`STUP SRUŠEN · +${HIT} s`, 'bad', 1.8); break; }
+        }
+      }
+      while (next < N) {
+        const g = gates[next]; _l.subVectors(S.pos, g.c); const beyond = _l.dot(g.n) > 0;
+        if (beyond && g.was === undefined) { pass(g, false); continue; }   // already past it when its turn came: flown around
+        if (beyond && g.was === false) { pass(g, Math.abs(_l.dot(g.side)) < GAP / 2 && Math.abs(_l.y) < H / 2); continue; }   // between the pylons and below their tips?
+        g.was = beyond; break;
+      }
+    },
+    // once per frame: the clock, and pylons folding down or standing back up
+    update(dt) {
+      if (level !== 3) return;
+      if (running && !S.dead) clock += dt;
+      pylons.forEach((p, i) => {
+        const to = p.down ? .08 : 1; if (p.tall === to) return;
+        p.tall += (to - p.tall) * Math.min(1, dt * 9); if (Math.abs(to - p.tall) < .004) p.tall = to; place(i);
+      });
+    },
+    gap(point) { let near = Infinity; if (level === 3) for (const p of pylons) near = Math.min(near, Math.hypot(point.x - p.base.x, point.z - p.base.z) - R_BASE); return near; },
+    // green marker on the next gate
+    mark() {
+      if (level !== 3 || done || S.dead) { goal.el.hidden = true; return; }
+      const g = gates[next]; projectMarker(goal, g.c, true); goal.label.textContent = `VRATA ${next + 1}/${N} · ${distanceText(S.pos.distanceTo(g.c))}`;
+    },
+    // back to the start: every pylon standing, the clock at zero; the record stays
+    reset() {
+      next = 0; clock = penalty = 0; running = done = false; group.visible = level === 3;
+      for (const g of gates) { g.state = 0; g.was = undefined; }
+      pylons.forEach((p, i) => { p.down = false; p.tall = 1; place(i); }); paint();
+    },
+    score: () => done ? 'CILJ ' + timeText(clock + penalty) : timeText(clock) + (penalty ? ' +' + penalty + ' s' : ''),   // short enough for one line of the readout
+  };
+})();
+function setLevel(n) {
+  level = n; reset();
+  for (const b of document.querySelectorAll('#lvl button')) b.classList.toggle('on', +b.dataset.level === level);
+  toast(['LVL 1 · dok, vez i staza', 'LVL 2 · provuci se kroz četiri tjesnaca, izbjegni pet stijena i dođi do cilja',
+    'LVL 3 · utrka kroz 12 vrata: između stupova i ispod vrhova, sat kreće na prvim vratima'][level - 1], '', 5);
+}
+for (const b of document.querySelectorAll('#lvl button')) {
+  b.classList.toggle('on', +b.dataset.level === level);
+  b.addEventListener('click', e => { e.currentTarget.blur(); setLevel(+b.dataset.level); });
+}
 const toward = new V3(), ringLocal = new V3(), hullPoint = new V3(), hullVelocity = new V3(), spinWorld = new V3();
 function surfaceGap(obstacle, point) {
   if (obstacle.box) return obstacle.box.clampPoint(point,toward).sub(point).length();
@@ -1338,8 +1715,9 @@ function updateHUD(dt) {
     projectMarker(velocityMark,hudPoint.copy(S.vel).setLength(1e5).add(camera.position),false);
     projectMarker(brakeMark,hudPoint.copy(S.vel).setLength(-1e5).add(camera.position),false);
   } else velocityMark.el.hidden = brakeMark.el.hidden = true;
-  RINGS.forEach((r,i)=>projectMarker(ringMarks[i],r.pos,true));
-  if (berthDistance < 2800 && !berth.complete && !S.dead) projectMarker(dockMark,berth.pos,true);
+  RINGS.forEach((r,i)=>{ if (level === 1) projectMarker(ringMarks[i],r.pos,true); else ringMarks[i].el.hidden = true; });   // level 2 has its own markers
+  arena.mark(); race.mark();
+  if (level === 1 && berthDistance < 2800 && !berth.complete && !S.dead) projectMarker(dockMark,berth.pos,true);
   else dockMark.el.hidden = true;
   for (const {key,codes} of hudKeys) key.classList.toggle('on',down(...codes));
   nextReadout -= dt;
@@ -1350,15 +1728,23 @@ function updateHUD(dt) {
   $('acceleration').textContent = decimal(S.acc/9.81,2)+' g';
   $('hull').textContent = Math.round(S.hull)+' %'; $('hull').className = S.hull < 35 ? 'bad' : S.hull < 70 ? 'warn' : '';
   $('camMode').textContent = VIEWS[cam.view].name;
-  const course = track.score(); $('courseReading').hidden = !course.started;
-  $('courseCount').textContent = course.clean + ' čisto · ' + course.touched + ' dodir';
+  if (level === 2) {
+    $('courseReading').hidden = false; $('courseLabel').textContent = 'HODNIK'; $('courseCount').textContent = arena.score();
+  } else if (level === 3) {
+    $('courseReading').hidden = false; $('courseLabel').textContent = 'UTRKA'; $('courseCount').textContent = race.score();
+  } else {
+    const course = track.score(); $('courseReading').hidden = !course.started; $('courseLabel').textContent = 'STAZA';
+    $('courseCount').textContent = course.clean + ' čisto · ' + course.touched + ' dodir';
+  }
   $('autoMode').textContent = autoStop ? 'UKLJ.' : 'ISKLJ.'; $('autoMode').classList.toggle('active', autoStop);
   $('assistMode').textContent = assist.on ? 'UKLJ.' : 'ISKLJ.'; $('assistMode').classList.toggle('active', assist.on);
   $('setReading').hidden = !assist.on; $('setSpeed').textContent = Math.abs(assist.speed) < 1000 ? Math.round(assist.speed) + ' m/s' : decimal(assist.speed / 1000, 2) + ' km/s';
   $('stabMode').textContent = stab ? 'UKLJ.' : 'ISKLJ.'; $('stabMode').classList.toggle('active', stab);
   $('stopMode').textContent = ap.on ? 'KOČI I RAVNA' : 'SPREMAN'; $('stopMode').classList.toggle('active',ap.on);
+  const audio = !snd ? 'NEMA' : muted ? 'ISKLJ.' : AC.state === 'running' ? 'UKLJ.' : 'ČEKA TIPKU';   // "waiting": the browser has paused audio until the next key or click
+  $('soundMode').textContent = audio; $('soundMode').classList.toggle('active', audio === 'ČEKA TIPKU');
   RINGS.forEach((r,i)=>{ringMarks[i].label.textContent = r.name + ' · ' + distanceText(S.pos.distanceTo(r.pos));});
-  $('dockReading').hidden = berthDistance >= 2800 && !berth.complete;
+  $('dockReading').hidden = level !== 1 || (berthDistance >= 2800 && !berth.complete);
   $('dockDistance').textContent = berth.complete ? 'PRISTAO' : berthDistance >= 12 ? distanceText(berthDistance) : S.quat.angleTo(HOME) >= rad(3) ? 'PORAVNAJ NOS' : 'ZAUSTAVI BROD';
   updateClearance();
 }
@@ -1374,6 +1760,9 @@ const CONTROLS = [
   [['2'], 'stabilizacija: rotacija stane kad pustiš tipke za okretanje'],
   [['3'], 'flight assist: brod ide kamo gleda nos i drži brzinu, W · S je mijenjaju'],
   [['F'], 'poravnaj: potisnicima zaustavi brod i vrati ga u početni položaj'],
+  [['4', '5'], 'arkadnost manje · više: jači potisnici pa i motori, brod se lakše okreće i zaustavlja'],
+  [['6', '7'], 'kočenje: za koliko sekundi auto stop zaustavi brod (10 do 0,5 s); na početku klizača samo potisnicima'],
+  [['L'], 'razina: LVL 1 dok i staza · LVL 2 hodnik sa stijenama · LVL 3 utrka između stupova (ili gumbi gore lijevo)'],
   [['C'], 'kamera: iza broda · ukoso · fiksna · most'],
   [['R'], 'nova igra'],
   [['H', 'M', 'I'], 'pomoć · zvuk · obrni os nagiba'],
@@ -1388,12 +1777,16 @@ const CONTROLS_TOUCH = [
   [['STABIL.'], 'rotacija stane kad pustiš desnu palicu i skretanje'],
   [['ASSIST'], 'flight assist: brod ide kamo gleda nos i drži brzinu, lijeva palica je mijenja'],
   [['PORAVNAJ'], 'zaustavi brod i vrati ga u početni položaj'],
+  [['ARKADNOST'], 'klizač: jači potisnici pa i motori, brod se lakše okreće i zaustavlja'],
+  [['KOČENJE'], 'klizač: za koliko sekundi auto stop zaustavi brod (10 do 0,5 s); na početku samo potisnicima'],
+  [['LVL 1', 'LVL 2', 'LVL 3'], 'razina: dok i staza · hodnik sa stijenama · utrka između stupova'],
   [['KAM', 'NOVO'], 'kamera: iza broda · ukoso · fiksna · most; nova igra'],
   [['prst'], 'povuci po slobodnom dijelu za pogled; dva prsta za udaljenost'],
 ];
 // keyboard or touch; the switch on the start screen and K in flight both land here
 function setMode(t) {
   touchMode = t; autoStop = stab = t; setAssist(t);   // sticks start with all three aids on, the keyboard with none (pure physics)
+  setStopPower(t ? 5 : 0);
   document.body.classList.toggle('touch', t);
   for (const b of document.querySelectorAll('#sw button')) b.classList.toggle('on', (b.dataset.mode === 'touch') === t);
   const list = t ? CONTROLS_TOUCH : CONTROLS;
@@ -1416,7 +1809,7 @@ function start(full, silent) {
   if (full && document.documentElement.requestFullscreen) {
     document.documentElement.requestFullscreen({ navigationUI: 'hide' }).then(() => {
       if (touchMode && screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(() => { });
-      if (navigator.keyboard && navigator.keyboard.lock) navigator.keyboard.lock(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'KeyR', 'KeyF', 'KeyT', 'KeyC', 'KeyH', 'KeyM', 'KeyI', 'KeyG', 'KeyV', 'KeyK', 'KeyX', 'KeyN', 'Digit1', 'Digit2', 'Digit3', 'Tab']).catch(() => { });
+      if (navigator.keyboard && navigator.keyboard.lock) navigator.keyboard.lock(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'KeyR', 'KeyF', 'KeyT', 'KeyC', 'KeyH', 'KeyM', 'KeyI', 'KeyG', 'KeyV', 'KeyK', 'KeyX', 'KeyN', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'KeyL', 'Tab']).catch(() => { });
     }).catch(() => { });
   }
 
@@ -1432,7 +1825,7 @@ addEventListener('resize', () => {
 
 // test hooks: ?auto&hold=KeyW,KeyE&cam=1&az=40&el=20&dist=1500
 if (params.has('auto')) {
-  start(false, true);
+  start(false, !params.has('sound'));   // &sound runs the test with the audio graph live
   (params.get('hold') || '').split(',').filter(Boolean).forEach(k => keys.add(k));
   if (params.has('cam')) setView(+params.get('cam'));   // 0 behind, 1 angled, 2 fixed, 3 bridge
   if (params.has('az')) cam.az = rad(+params.get('az'));
@@ -1440,6 +1833,9 @@ if (params.has('auto')) {
   if (params.has('dist')) cam.dist = +params.get('dist');
   if (params.has('stab')) stab = true;
   if (params.has('pos')) S.pos.fromArray(params.get('pos').split(',').map(Number));   // &pos=0,3000,0 starts clear of the dock
+  if (params.has('arcade')) setArcade(+params.get('arcade') / 100);   // &arcade=66
+  if (params.has('stop')) setStopPower(+params.get('stop'));          // &stop=7
+  if (+params.get('level') > 1) { setLevel(+params.get('level')); if (params.has('pos')) S.pos.fromArray(params.get('pos').split(',').map(Number)); }   // &level=2&pos=-520,7120,-8000 starts past the last barrier
   for (const n of params.get('aids') || '') { if (n === '1') autoStop = true; if (n === '2') stab = true; if (n === '3') setAssist(true); }   // &aids=13 switches aids 1 and 3 on
   if (params.has('touchtest')) {   // ?auto&touch&touchtest: push both sticks with synthetic pointers
     const ev = (el, type, x, y, id) => el.dispatchEvent(new PointerEvent(type, { pointerId: id, clientX: x, clientY: y, bubbles: true }));
