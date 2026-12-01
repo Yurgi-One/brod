@@ -163,6 +163,7 @@ body.touch #proximity{top:96px;font-size:10px}
     <div class="reading"><span>TRUP</span><b id="hull">100 %</b></div>
     <div class="reading"><span>NAJBLIŽE</span><b id="nearest">—</b></div>
     <div class="reading" id="dockReading" hidden><span>VEZ ALFA</span><b id="dockDistance"></b></div>
+    <div class="reading" id="courseReading" hidden><span>KRUGOVI</span><b id="courseCount"></b></div>
   </div>
   <div class="keys" id="flightKeys"></div>
 </div>
@@ -200,7 +201,7 @@ body.touch #proximity{top:96px;font-size:10px}
   <div class="pad" id="padR"><div class="stick"><i></i><b>NAGIB · VALJANJE</b></div></div>
   <div class="tb l"><button data-hold="right" data-v="-1" aria-label="bočno lijevo">◀</button><button data-hold="right" data-v="1" aria-label="bočno desno">▶</button></div>
   <div class="tb r"><button data-hold="up" data-v="-1" aria-label="potisak dolje">▼</button><button data-hold="up" data-v="1" aria-label="potisak gore">▲</button></div>
-  <div class="tb mid"><button class="pill" data-hold="full" data-v="1">IMPULS</button><button class="pill" id="tStop" data-act="level">PORAVNAJ</button></div>
+  <div class="tb mid"><button class="pill" id="tStop" data-act="level">PORAVNAJ</button></div>
   <div class="tb top"><button id="tAuto" data-act="autostop">AUTO STOP</button><button id="tStab" data-act="stab">STABIL.</button><button id="tAssist" data-act="assist">ASSIST</button><button data-act="cam">KAM</button><button data-act="reset">NOVO</button><button data-act="help" aria-label="pomoć">?</button></div>
   <div class="rot">OKRENI MOBITEL VODORAVNO</div>
 </div>
@@ -655,89 +656,88 @@ function buildDock() {
 }
 buildDock();
 
-/* ---------------------------------------------------------------- U-track */
-// An open-topped channel (floor and two walls) that leaves the dock and swings through two bends.
-// Its panels do not stop the ship: a panel the hull touches just changes colour and stays marked until R.
+/* ---------------------------------------------------------------- ring course */
+// A line of hoops that leaves the dock and winds through gentle bends, climbs and descents.
+// The hoops do not stop the ship. Fly through one cleanly and it turns green; touch it and it turns red, until R.
 const track = (() => {
-  const HALF = 320, WALL = 22, FLOOR_TOP = -140, FLOOR_T = 22, WALL_TOP = 120, STEP = 120;
-  const pieces = [[480, 0], [rad(40) * 2600, 1 / 2600], [360, 0], [rad(40) * 2600, -1 / 2600], [480, 0]];   // [length, curvature]; + turns left
-  const st = [];   // stations along the centre line, each with the unit normal that points left
-  let x = 0, z = -1900, psi = 0;
-  const station = () => st.push({ x, z, nx: -Math.cos(psi), nz: Math.sin(psi) });
-  station();
-  for (const [len, k] of pieces) {
+  const RING_R = 300, TUBE = 12, SPACING = 480, STEP = 60;
+  // [length, turn rate, climb rate], in metres and radians per metre; + turns left, + pitches up
+  const pieces = [
+    [480, 0, 0],
+    [rad(55) * 2600, 1 / 2600, rad(7) / (rad(55) * 2600)],      // long left bend, climbing
+    [360, 0, 0],
+    [rad(55) * 2600, -1 / 2600, -rad(14) / (rad(55) * 2600)],   // back to the right, over a crest and down
+    [1750, 0, rad(7) / 1750],                                   // straight past ring Alfa, levelling out
+    [rad(60) * 3000, -1 / 3000, rad(8) / (rad(60) * 3000)],     // wide right bend, climbing
+    [800, 0, 0],
+    [rad(60) * 3000, 1 / 3000, -rad(13) / (rad(60) * 3000)],    // wide left bend, over the top and down
+    [600, 0, rad(5) / 600],
+  ];
+  // walk the centre line in short steps
+  const tangent = (a, g) => new V3(-Math.sin(a) * Math.cos(g), Math.sin(g), -Math.cos(a) * Math.cos(g));
+  let p = new V3(0, 0, -1900), psi = 0, gam = 0, s = 0;
+  const line = [{ p, t: tangent(psi, gam), s }];
+  for (const [len, turn, climb] of pieces) {
     const n = Math.ceil(len / STEP), ds = len / n;
-    for (let i = 0; i < n; i++) { const mid = psi + k * ds / 2; x -= Math.sin(mid) * ds; z -= Math.cos(mid) * ds; psi += k * ds; station(); }
-  }
-  const segs = st.slice(0, -1).map((a, i) => { const b = st[i + 1], dx = b.x - a.x, dz = b.z - a.z, len = Math.hypot(dx, dz); return { ax: a.x, az: a.z, tx: dx / len, tz: dz / len, len }; });
-
-  // geometry: every panel is its own prism so it can be recoloured on its own
-  const pos = [], nor = [], uv = [], col = [], panels = [];
-  const CLEAN = [new THREE.Color(0x7f8c97), new THREE.Color(0xa6b1b8), new THREE.Color(0xa6b1b8)], HIT = new THREE.Color(0xff4d21);
-  const at = (s, d) => new V3(s.x + s.nx * d, 0, s.z + s.nz * d);   // the point d metres to the left of a station
-  function prism(A, B, C, D, y0, y1, kind) {
-    const P = [A, B, C, D].map(p => new V3(p.x, y0, p.z)).concat([A, B, C, D].map(p => new V3(p.x, y1, p.z)));
-    const cen = P.reduce((s, p) => s.add(p), new V3()).multiplyScalar(1 / 8), start = pos.length / 3, c = CLEAN[kind];
-    for (const f of [[4, 5, 6, 7], [0, 3, 2, 1], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]]) {
-      let q = f.map(i => P[i]);
-      const n = new V3().subVectors(q[1], q[0]).cross(new V3().subVectors(q[3], q[0])).normalize();
-      const out = new V3().add(q[0]).add(q[1]).add(q[2]).add(q[3]).multiplyScalar(.25).sub(cen);
-      if (n.dot(out) < 0) { n.negate(); q = [q[0], q[3], q[2], q[1]]; }   // face outward whatever order the corners came in
-      const u = new V3().subVectors(q[1], q[0]).normalize(), v = new V3().crossVectors(n, u);
-      for (const i of [0, 1, 2, 0, 2, 3]) { const p = q[i]; pos.push(p.x, p.y, p.z); nor.push(n.x, n.y, n.z); uv.push(p.dot(u) / 330, p.dot(v) / 330); col.push(c.r, c.g, c.b); }
+    for (let i = 0; i < n; i++) {
+      p = p.clone().addScaledVector(tangent(psi + turn * ds / 2, gam + climb * ds / 2), ds); psi += turn * ds; gam += climb * ds; s += ds;
+      line.push({ p, t: tangent(psi, gam), s });
     }
-    panels.push({ start, count: pos.length / 3 - start, kind, hit: false });
   }
-  for (let i = 0; i < st.length - 1; i++) {   // three panels per segment: floor, left wall, right wall
-    const a = st[i], b = st[i + 1], out = HALF + WALL;
-    prism(at(a, out), at(a, -out), at(b, -out), at(b, out), FLOOR_TOP - FLOOR_T, FLOOR_TOP, 0);
-    prism(at(a, out), at(a, HALF), at(b, HALF), at(b, out), FLOOR_TOP, WALL_TOP, 1);
-    prism(at(a, -HALF), at(a, -out), at(b, -out), at(b, -HALF), FLOOR_TOP, WALL_TOP, 2);
+  // a hoop every SPACING metres, facing along the line
+  const rings = [];
+  for (let at = 300, i = 0; at < s - 100; at += SPACING) {
+    while (line[i + 1].s < at) i++;
+    const a = line[i], b = line[i + 1], f = (at - a.s) / (b.s - a.s);
+    rings.push({ c: a.p.clone().lerp(b.p, f), n: a.t.clone().lerp(b.t, f).normalize(), state: 0, side: undefined });
   }
-  const geo = new THREE.BufferGeometry(), colors = new THREE.Float32BufferAttribute(col, 3);
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); geo.setAttribute('color', colors);
-  const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, map: canvasTex(plateC), roughness: .66, metalness: .3 }));
-  mesh.receiveShadow = true; scene.add(mesh);
+  const N = rings.length;
+  // state: 0 waiting, 1 the ship's centre is through but its stern is not, 2 clean pass, 3 touched
+  const COLORS = [0x79c2e8, 0xffc46b, 0x6be38f, 0xff4d21].map(hex => new THREE.Color(hex));   // waiting, next, clean, touched
+  const mesh = new THREE.InstancedMesh(new THREE.TorusGeometry(RING_R, TUBE, 12, 72), new THREE.MeshBasicMaterial({ toneMapped: false }), N);
+  const m4 = new THREE.Matrix4(), q = new Q(), one = new V3(1, 1, 1), Z = new V3(0, 0, 1);
+  rings.forEach((r, i) => mesh.setMatrixAt(i, m4.compose(r.c, q.setFromUnitVectors(Z, r.n), one)));
+  mesh.frustumCulled = false; scene.add(mesh);
 
-  // lamps on the wall tops at every station and a dashed centre line on the floor
-  const lamp = new THREE.Object3D(), mats = [];
-  const lampAt = (p, y, w, h, d, yaw) => { lamp.position.set(p.x, y, p.z); lamp.scale.set(w, h, d); lamp.rotation.set(0, yaw, 0); lamp.updateMatrix(); mats.push(lamp.matrix.clone()); };
-  for (const s of st) for (const d of [HALF + WALL / 2, -HALF - WALL / 2]) lampAt(at(s, d), WALL_TOP + 2, 12, 4, 12, 0);
-  for (const s of segs) lampAt(new V3(s.ax + s.tx * s.len / 2, 0, s.az + s.tz * s.len / 2), FLOOR_TOP + .8, 8, 1.2, 46, Math.atan2(s.tx, s.tz));
-  const lamps = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: 0xadebff }), mats.length);
-  mats.forEach((m, i) => lamps.setMatrixAt(i, m)); lamps.frustumCulled = false; scene.add(lamps);
-
-  const box = new THREE.Box3();
-  for (const s of st) for (const d of [HALF + WALL, -HALF - WALL]) box.expandByPoint(at(s, d));
-  box.min.y = FLOOR_TOP - FLOOR_T; box.max.y = WALL_TOP;
-
-  let hits = 0, told = -9;
-  const paint = (p, c) => { for (let i = p.start; i < p.start + p.count; i++) colors.setXYZ(i, c.r, c.g, c.b); colors.needsUpdate = true; };
-  function mark(i) {
-    const p = panels[i]; if (p.hit) return; p.hit = true; hits++; paint(p, HIT);
-    if (time - told > 1.2) { told = time; toast(`DODIR STAZE · ${hits} ${hits === 1 ? 'polje' : 'polja'}`, 'bad', 1.6); }
+  let next = 0, clean = 0, touched = 0;
+  function paint() {
+    rings.forEach((r, i) => mesh.setColorAt(i, COLORS[r.state === 2 ? 2 : r.state === 3 ? 3 : (i === next || r.state === 1) ? 1 : 0]));
+    mesh.instanceColor.needsUpdate = true;
   }
-  // one hull sphere against the channel, in each segment's own along/sideways coordinates
-  function touchSphere(c, r) {
-    for (let i = 0; i < segs.length; i++) {
-      const s = segs[i], rx = c.x - s.ax, rz = c.z - s.az, along = rx * s.tx + rz * s.tz;
-      if (along < -8 || along > s.len + 8) continue;
-      const lat = rx * s.tz - rz * s.tx, a = Math.abs(lat);   // + is left of the centre line
-      if (a > HALF + WALL + r) continue;
-      if (a < HALF + WALL && c.y - r < FLOOR_TOP && c.y + r > FLOOR_TOP - FLOOR_T) mark(i * 3);
-      if (a + r > HALF && a - r < HALF + WALL && c.y - r < WALL_TOP && c.y + r > FLOOR_TOP) mark(i * 3 + (lat > 0 ? 1 : 2));
-    }
+  paint();
+  function settle(i, ok) {
+    next = Math.max(next, i + 1); paint();
+    if (i === N - 1) toast(`STAZA GOTOVA · čisto ${clean} od ${N}`, clean === N ? 'ok' : '', 6);
+    else toast(`KRUG ${i + 1}/${N} · ${ok ? 'čisto' : 'dodir'}`, ok ? 'ok' : 'bad', 1.8);
   }
   return {
-    box,
-    check() { if (box.distanceToPoint(S.pos) > SHIP_BR) return; for (const [hx, hy, hz, r] of HULL) touchSphere(_c.set(hx, hy, hz).applyQuaternion(S.quat).add(S.pos), r); },
-    reset() { hits = 0; told = -9; for (const p of panels) if (p.hit) { p.hit = false; paint(p, CLEAN[p.kind]); } },
-    // would a rock of radius R at p sit in or against the channel?
-    blocks(p, R) {
-      if (p.y - R > WALL_TOP + 40 || p.y + R < FLOOR_TOP - FLOOR_T - 40) return false;
-      const gap = R < 60 ? 40 : 150;   // pebbles may sit close to the walls, anything bigger keeps its distance
-      for (const s of segs) { const rx = p.x - s.ax, rz = p.z - s.az, along = clamp(rx * s.tx + rz * s.tz, 0, s.len); if (Math.hypot(rx - along * s.tx, rz - along * s.tz) < HALF + WALL + R + gap) return true; }
+    // every physics step: has the ship's centre gone through a hoop, and is any part of the hull on a rim?
+    check() {
+      for (let i = 0; i < N; i++) {
+        const r = rings[i]; _l.subVectors(S.pos, r.c);
+        const axial = _l.dot(r.n), dist2 = _l.lengthSq();
+        if (r.state < 2) {
+          const side = axial >= 0 ? 1 : -1;
+          if (r.state === 0 && r.side !== undefined && side !== r.side && dist2 - axial * axial < RING_R * RING_R) { r.state = 1; next = Math.max(next, i); paint(); }
+          r.side = side;
+          if (r.state === 1 && Math.abs(axial) > 620) { r.state = 2; clean++; settle(i, true); }   // the whole ship is through
+        }
+        if (r.state === 3 || dist2 > (RING_R + TUBE + SHIP_BR) ** 2) continue;
+        for (const [hx, hy, hz, hr] of HULL) {
+          _c.set(hx, hy, hz).applyQuaternion(S.quat).add(S.pos).sub(r.c);
+          const ax = _c.dot(r.n), off = Math.sqrt(Math.max(0, _c.lengthSq() - ax * ax)) - RING_R;   // distance from the hoop's centre circle, in and across its plane
+          if (off * off + ax * ax < (TUBE + hr) ** 2) { if (r.state === 2) clean--; r.state = 3; touched++; settle(i, false); break; }
+        }
+      }
+    },
+    reset() { next = clean = touched = 0; for (const r of rings) { r.state = 0; r.side = undefined; } paint(); },
+    score: () => ({ clean, touched, total: N, started: next > 0 }),
+    // distance from a point to the nearest hoop's bounding sphere
+    gap(point) { let best = Infinity; for (const r of rings) best = Math.min(best, point.distanceTo(r.c)); return best - RING_R - TUBE; },
+    // would a rock of radius R at `point` sit in or against the course?
+    blocks(point, R) {
+      const reach = RING_R + R + (R < 60 ? 40 : 150);   // pebbles may sit close, anything bigger keeps its distance
+      for (const l of line) if (l.p.distanceToSquared(point) < reach * reach) return true;
       return false;
     },
   };
@@ -1138,7 +1138,7 @@ function simulate(dt) {
     let stride = travel;
     if (travel > 12 && !S.dead) {
       for (const box of dock.boxes) stride = Math.min(stride, box.distanceToPoint(S.pos) - SHIP_BR);
-      stride = Math.min(stride, track.box.distanceToPoint(S.pos) - SHIP_BR);
+      stride = Math.min(stride, track.gap(S.pos) - SHIP_BR);
       for (const a of AST) stride = Math.min(stride, S.pos.distanceTo(a.pos) - a.R - SHIP_BR);
       for (const r of RINGS) stride = Math.min(stride, S.pos.distanceTo(r.pos) - r.R - r.tube - SHIP_BR);
     }
@@ -1345,6 +1345,8 @@ function updateHUD(dt) {
   $('acceleration').textContent = decimal(S.acc/9.81,2)+' g';
   $('hull').textContent = Math.round(S.hull)+' %'; $('hull').className = S.hull < 35 ? 'bad' : S.hull < 70 ? 'warn' : '';
   $('camMode').textContent = VIEWS[cam.view].name;
+  const course = track.score(); $('courseReading').hidden = !course.started;
+  $('courseCount').textContent = course.clean + ' čisto · ' + course.touched + ' dodir';
   $('autoMode').textContent = autoStop ? 'UKLJ.' : 'ISKLJ.'; $('autoMode').classList.toggle('active', autoStop);
   $('assistMode').textContent = assist.on ? 'UKLJ.' : 'ISKLJ.'; $('assistMode').classList.toggle('active', assist.on);
   $('setReading').hidden = !assist.on; $('setSpeed').textContent = Math.abs(assist.speed) < 1000 ? Math.round(assist.speed) + ' m/s' : decimal(assist.speed / 1000, 2) + ' km/s';
@@ -1377,7 +1379,6 @@ const CONTROLS_TOUCH = [
   [['desna palica'], 'gore · dolje: nos dolje · gore; lijevo · desno: valjanje'],
   [['◀', '▶'], 'bočni potisnici lijevo · desno, bez rotacije'],
   [['▲', '▼'], 'potisnici gore · dolje'],
-  [['IMPULS'], 'drži uz lijevu palicu za puni impuls (10 km/s²)'],
   [['AUTO STOP'], 'kad pustiš sve kontrole, brod se sam zaustavi'],
   [['STABIL.'], 'rotacija stane kad pustiš desnu palicu i skretanje'],
   [['ASSIST'], 'flight assist: brod ide kamo gleda nos i drži brzinu, lijeva palica je mijenja'],
