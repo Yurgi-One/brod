@@ -1020,7 +1020,7 @@ function reset() {
   berth.complete = false;
   track.reset(); assist.speed = 0;
   arena.reset(); if (level === 2) S.pos.copy(LEVEL2_START);
-  race.reset(); if (level === 3) S.pos.copy(LEVEL3_START);
+  zagreb.reset(); if (level === 3) S.pos.copy(LEVEL3_START);
   for (const m of ship.lit) m.emissiveIntensity = m.userData.e0 ?? (m.userData.e0 = m.emissiveIntensity);
   toast('NOVA IGRA', '', 1.6);
 }
@@ -1299,7 +1299,7 @@ function collisions() {
   dockCollisions();
   track.check();
   arena.collide(); if (S.dead) return;
-  race.check();
+  zagreb.check(); if (S.dead) return;
   for (const a of AST) {
     const dx = a.pos.x - S.pos.x, dy = a.pos.y - S.pos.y, dz = a.pos.z - S.pos.z, lim = a.R + SHIP_BR;
     if (dx * dx + dy * dy + dz * dz > lim * lim) continue;
@@ -1320,7 +1320,7 @@ function collisions() {
   }
 }
 function simulate(dt) {
-  arena.update(dt); race.update(dt);
+  arena.update(dt); zagreb.update(dt);
   // Subdivide only the stretches within reach of an obstacle at impulse speed.
   let remaining = dt;
   while (remaining > 1e-8) {
@@ -1328,7 +1328,7 @@ function simulate(dt) {
     let stride = travel;
     if (travel > 12 && !S.dead) {
       for (const box of dock.boxes) stride = Math.min(stride, box.distanceToPoint(S.pos) - SHIP_BR);
-      stride = Math.min(stride, track.gap(S.pos) - SHIP_BR, arena.gap(S.pos) - SHIP_BR, race.gap(S.pos) - SHIP_BR);
+      stride = Math.min(stride, track.gap(S.pos) - SHIP_BR, arena.gap(S.pos) - SHIP_BR, zagreb.gap(S.pos) - SHIP_BR);
       for (const a of AST) stride = Math.min(stride, S.pos.distanceTo(a.pos) - a.R - SHIP_BR);
       for (const r of RINGS) stride = Math.min(stride, S.pos.distanceTo(r.pos) - r.R - r.tube - SHIP_BR);
     }
@@ -1617,127 +1617,970 @@ const arena = (() => {
     score: () => (done ? 'GOTOVO' : decimal(clamp(along(), 0, FINISH) / 1000, 1) + ' km') + ' · ' + clockText(),
   };
 })();
-/* ---------------------------------------------------------------- level 3: the pylon race */
-// A time trial in the style of an air race, identical on every run: twelve gates, each a pair of tall striped
-// pylons, on a course that weaves left and right and climbs and dives. Fly between the pylons and below their
-// tips, in order; the clock runs from the first gate to the last.
-// Nothing here damages the ship: a pylon the hull touches collapses and costs 3 s, a gate flown around costs 2 s.
-const LEVEL3_START = new V3(0, -7000, 0);
-const race = (() => {
-  const C = LEVEL3_START, GAP = 700, H = 520, R_BASE = 70, R_TIP = 12, HIT = 3, MISS = 2;
-  // gate centres: [x, y, distance down the course], in metres from the start
-  const POINTS = [[0, 0, 1500], [250, 120, 2900], [520, 330, 4300], [420, 520, 5700], [120, 380, 7100], [-200, 120, 8500],
-    [-480, -160, 9900], [-420, -400, 11300], [-120, -300, 12700], [200, -60, 14100], [300, 180, 15500], [0, 0, 16900]];
-  const centres = POINTS.map(([x, y, d]) => new V3(C.x + x, C.y + y, C.z - d)), N = centres.length;
-  const gates = centres.map((c, i) => {
-    // a gate faces along the course, from the gate before it (or the start) to the gate after it, and stands upright
-    const n = new V3().subVectors(centres[Math.min(i + 1, N - 1)], i ? centres[i - 1] : C).setY(0).normalize();
-    const side = new V3(-n.z, 0, n.x);   // to the right of the direction of travel
-    const pair = [-1, 1].map(s => ({ base: c.clone().addScaledVector(side, s * GAP / 2).setY(c.y - H / 2), down: false, tall: 1 }));
-    return { c, n, side, pylons: pair, state: 0, was: undefined };   // state: 0 waiting, 1 flown cleanly, 2 missed
-  });
-  const pylons = gates.flatMap(g => g.pylons);   // pylon i belongs to gate i >> 1
-
-  const m4 = new THREE.Matrix4(), UP = new V3(0, 1, 0), unit = new Q(), size = new V3(), spot = new V3();
-  const group = new THREE.Group();
-  const stripes = document.createElement('canvas'); stripes.width = 32; stripes.height = 512;
-  { const g = stripes.getContext('2d'); g.fillStyle = '#f3f2ec'; g.fillRect(0, 0, 32, 512); g.fillStyle = '#d6202a';
-    for (const [from, to] of [[0, .08], [.3, .38], [.62, .7], [.88, 1]]) g.fillRect(0, (1 - to) * 512, 32, (to - from) * 512); }   // red bands by height, 0 at the base
-  const skin = canvasTex(stripes);
-  const coneGeo = new THREE.CylinderGeometry(R_TIP, R_BASE, H, 28, 1); coneGeo.translate(0, H / 2, 0);   // base at the origin
-  const cones = new THREE.InstancedMesh(coneGeo, new THREE.MeshStandardMaterial({ map: skin, emissive: 0xffffff, emissiveMap: skin, emissiveIntensity: .3, roughness: .8 }), pylons.length);
-  const lamps = new THREE.InstancedMesh(new THREE.SphereGeometry(20, 16, 10), new THREE.MeshBasicMaterial({ toneMapped: false }), pylons.length);   // one on each tip, showing the gate's state
-  for (const mesh of [cones, lamps]) { mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); mesh.frustumCulled = false; group.add(mesh); }
-  // a banner above the first and the last gate, facing the approaching ship
-  const banner = (gate, draw) => {
-    const c = document.createElement('canvas'); c.width = 1024; c.height = 96; draw(c.getContext('2d'));
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(GAP, GAP * 96 / 1024), new THREE.MeshBasicMaterial({ map: canvasTex(c), side: THREE.DoubleSide, toneMapped: false }));
-    m.position.copy(gate.c).setY(gate.c.y + H / 2 + 70); m.quaternion.setFromRotationMatrix(m4.makeBasis(gate.side, UP, new V3().crossVectors(gate.side, UP))); group.add(m);
+/* ---------------------------------------------------------------- level 3: Zagreb */
+// The ship flies over a drawing of Zagreb: a slab of 96 x 64 km around the city, in true scale, with every building
+// of the City of Zagreb standing on real terrain. Nothing in it is modelled by hand. The data is prepared by
+// jarun-mapa/grad_zgrade.py and grad_osm.py (formats in grad_postavke.py) and loaded from zagreb/ as scripts,
+// so the level also runs from a file opened with a double click. What a thing looks like is decided by the rules
+// below, taken from the drawing in jarun-mapa/index.html.
+// Sources: buildings Grad Zagreb, ZG3D 2022, data.zagreb.hr (Otvorena dozvola); everything else © OpenStreetMap contributors (ODbL);
+// heights from the SRTM elevation model.
+// Map coordinates: x east, y north, in metres from Trg bana Jelačića. In the scene x is east, y is height above the sea
+// and z is south. The slab lies far below the dock so that nothing of levels 1 and 2 is within reach.
+const ZG_SEA = -200000;
+const LEVEL3_START = new V3(0, ZG_SEA + 900, 4500);   // over the Sava south of the centre, nose to the north
+const zagreb = (() => {
+  // ---- rules of the drawing (jarun-mapa/index.html) ----
+  const VRSTE = [
+    { ime: 'dimnjak',  kad: o => o.podnozje > 0 && o.tlocrt < 2.5 },
+    { ime: 'nadgrađe', kad: o => o.podnozje > 0 },
+    { ime: 'sitno',    kad: o => o.tlocrt < 6 },
+    { ime: 'šupa',     kad: o => o.visina < 3.6 || (o.tlocrt < 25 && o.visina < 6) },
+    { ime: 'stup',     kad: o => o.visina >= 32 && o.visina > 4 * Math.sqrt(o.tlocrt) },
+    { ime: 'toranj',   kad: o => o.visina >= 32 },
+    { ime: 'zgrada',   kad: o => o.visina >= 11.5 },
+    { ime: 'hala',     kad: o => o.tlocrt >= 450 },
+    { ime: 'kuća',     kad: o => true },
+  ];
+  const BOJE = {
+    'kuća':   { zid: ['#f4ecdc', '#f1e3c6', '#f3dcb8', '#ecd3bd', '#e8ddcb', '#dfe5d6', '#f0d9cf', '#e4dccf', '#f6f1e7'],
+                kosi: ['#c65f44', '#b9543a', '#cf7150', '#a94c36', '#bd6447', '#99513c', '#c97a5a', '#8c5a48'],
+                ravan: ['#c9c2b3', '#bdb6a8'] },
+    'zgrada': { zid: ['#e9e5db', '#dedad0', '#ebe1cc', '#d6dedd', '#e6d6c4', '#d3d9d0', '#ecddc9', '#dcd3c6'],
+                kosi: ['#b25a40', '#a5553f', '#96513e', '#b86a4c'],
+                ravan: ['#bdb8ab', '#afaa9e', '#c6c1b4', '#a9a79f'] },
+    'toranj': { zid: ['#eeeae0', '#e0dfda', '#e9e2d2'], kosi: ['#a5553f'], ravan: ['#aaa69b', '#b5b1a5'] },
+    'hala':   { zid: ['#e6e4dc', '#dcdcd4', '#e8e0d0'], kosi: ['#a8adac', '#b9b4a6', '#9aa3a5'], ravan: ['#c9cbc6', '#bfc6c9', '#d2cfc4'] },
+    'šupa':   { zid: ['#e3dac8', '#d8cdb8', '#cfc5b4', '#dcd6ca'], kosi: ['#a8604a', '#8f5a48', '#9b9488'], ravan: ['#a8a297', '#b3ab9c'] },
+    'sitno':  { zid: ['#cdc6b8'], kosi: ['#a8a297'], ravan: ['#bcb5a7'] },
+    'dimnjak': { zid: ['#b0705a', '#a39a8f'], kosi: ['#8f887d'], ravan: ['#8f887d'] },
+    'stup':   { zid: ['#dedbd2', '#d3d0c8'], kosi: ['#a39a8f'], ravan: ['#b9b4a8'] },
   };
-  banner(gates[0], g => { g.fillStyle = '#101820'; g.fillRect(0, 0, 1024, 96); g.fillStyle = '#f3f2ec'; g.font = 'bold 74px Arial'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('S T A R T', 512, 52); });
-  banner(gates[N - 1], g => { for (let x = 0; x < 22; x++) for (let y = 0; y < 2; y++) { g.fillStyle = (x + y) % 2 ? '#101820' : '#f3f2ec'; g.fillRect(x * 48, y * 48, 48, 48); } });
-  // a faint line through the middle of every gate
-  const guide = new THREE.Line(new THREE.BufferGeometry().setFromPoints(new THREE.CatmullRomCurve3([C.clone(), ...centres]).getPoints(240)),
-    new THREE.LineBasicMaterial({ color: 0x9fc8e0, transparent: true, opacity: .4, depthWrite: false }));
-  guide.frustumCulled = false; group.add(guide);
-  group.visible = false; scene.add(group);
-
-  const LAMP = [0x9fdcff, 0xffc46b, 0x6be38f, 0xff4d21].map(hex => new THREE.Color(hex));   // waiting, next, clean, down or missed
-  const goal = makeMarker('dock', '');
-  let next = 0, clock = 0, running = false, done = false, penalty = 0, record = 0;
-  const place = i => {
-    const p = pylons[i];
-    cones.setMatrixAt(i, m4.compose(p.base, unit, size.set(1, p.tall, 1)));
-    lamps.setMatrixAt(i, m4.compose(spot.copy(p.base).setY(p.base.y + H * p.tall + 24), unit, size.set(1, 1, 1)));
-    cones.instanceMatrix.needsUpdate = lamps.instanceMatrix.needsUpdate = true;
+  const PROZORI = [
+    null,
+    { vrsta: 'kuća',     razmak: 2.7, sirina: 1.0, visina: 1.25, kat: 2.8 },
+    { vrsta: 'zgrada',   razmak: 3.1, sirina: 1.7, visina: 1.4,  kat: 2.9 },
+    { vrsta: 'toranj',   razmak: 3.0, sirina: 1.9, visina: 1.5,  kat: 2.9 },
+    { vrsta: 'hala',     razmak: 4.2, sirina: 2.9, visina: 1.5,  kat: 3.8 },
+    { vrsta: 'nadgrađe', razmak: 2.8, sirina: 1.2, visina: 1.1,  kat: 2.8 },
+  ];
+  const TLO = {
+    ploca: '#ebe4d2', rub: '#b79d78',
+    trava: '#cddba9', park: '#c2d79c', vrtovi: '#d3d8a4', sikara: '#b9cf98', suma: '#aecb92',
+    pijesak: '#f0e3b9', igraliste: '#a6cd8c', plato: '#f1ebdc', voda: '#a5d2da',
+    polje: '#e4dfb6', naselje: '#eee3cf', industrija: '#e1dccf', groblje: '#c9d6b0', pista: '#dcd8cd',
   };
-  function paint() {
-    pylons.forEach((p, i) => { const g = gates[i >> 1]; lamps.setColorAt(i, LAMP[p.down || g.state === 2 ? 3 : g.state === 1 ? 2 : (i >> 1) === next && !done ? 1 : 0]); });
-    lamps.instanceColor.needsUpdate = true;
+  // kinds as written by grad_postavke.py, and the order in which they are painted (later covers earlier)
+  const POVRSINE = ['voda', 'suma', 'sikara', 'park', 'trava', 'vrtovi', 'igraliste', 'pijesak', 'plato', 'polje', 'naselje', 'industrija', 'groblje', 'pista'];
+  const SLOJ = ['polje', 'naselje', 'industrija', 'trava', 'park', 'groblje', 'vrtovi', 'sikara', 'suma', 'pijesak', 'igraliste', 'plato', 'pista', 'voda'];
+  const LINIJE = ['autocesta', 'glavna', 'ulica', 'prilaz', 'pruga', 'tram', 'potok', 'rijeka', 'pista'];
+  // width in metres at each level of the ground picture (near, middle, far; 0 = not drawn), colour, layer
+  const CRTE = {
+    potok:     { sirina: [2.6, 5, 0],   boja: '#a5d2da', sloj: 15, voda: true },
+    rijeka:    { sirina: [12, 14, 30],  boja: '#a5d2da', sloj: 15, voda: true },
+    prilaz:    { sirina: [3.6, 0, 0],   boja: '#f8f4ea', sloj: 17, rub: '#d9cdb6' },
+    ulica:     { sirina: [6.5, 9, 0],   boja: '#f8f4ea', sloj: 18, rub: '#d2c5ac' },
+    glavna:    { sirina: [9, 13, 30],   boja: '#fbf7ee', sloj: 19, rub: '#c9b999' },
+    autocesta: { sirina: [17, 22, 46],  boja: '#f7e6b4', sloj: 20, rub: '#bfa67c' },
+    pista:     { sirina: [45, 45, 60],  boja: '#e9e6dc', sloj: 20, rub: '#b9b3a6' },
+    pruga:     { sirina: [2.2, 5, 14],  boja: '#978b7e', sloj: 22 },
+    tram:      { sirina: [1.1, 3, 0],   boja: '#978b7e', sloj: 22 },
+  };
+  const VRSTE_OTISKA = ['kuća', 'zgrada', 'toranj', 'hala', 'šupa'];
+  const PAPIR = '#f5f0e3', TINTA = '#3a2f29';
+
+  // ---- helpers ----
+  const hex = h => { const n = parseInt(h.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
+  const tamnije = (c, k) => [c[0] * k, c[1] * k, c[2] * k];
+  function hash32(a) { a |= 0; a = Math.imul(a ^ (a >>> 16), 0x45d9f3b); a = Math.imul(a ^ (a >>> 16), 0x45d9f3b); return (a ^ (a >>> 16)) >>> 0; }
+  const h01 = (a, s = 0) => hash32(Math.imul(a | 0, 2654435761 | 0) + s * 40503) / 4294967296;
+  const izaberi = (paleta, id, s) => hex(paleta[Math.floor(h01(id, s) * paleta.length) % paleta.length]);
+  const oznaka = (n, trodim) => [1 + hash32(n * 7 + 3) % 254, trodim ? 128 + hash32(n * 13 + 5) % 127 : 4 + hash32(n * 13 + 5) % 110];
+  function povrsina(r) { let s = 0; for (let i = 0, n = r.length; i < n; i++) { const a = r[i], b = r[(i + 1) % n]; s += a[0] * b[1] - b[0] * a[1]; } return s / 2; }
+  function opseg(r) { let s = 0; for (let i = 0, n = r.length; i < n; i++) { const a = r[i], b = r[(i + 1) % n]; s += Math.hypot(b[0] - a[0], b[1] - a[1]); } return s; }
+  function uPrstenu(x, y, r) {
+    let u = false;
+    for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+      const a = r[i], b = r[j];
+      if ((a[1] > y) !== (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) u = !u;
+    }
+    return u;
   }
-  const timeText = t => { const d = Math.floor(t * 10); return Math.floor(d / 600) + ':' + String(Math.floor(d / 10) % 60).padStart(2, '0') + ',' + d % 10; };
-  // the ship has gone through (or round) the next gate
-  function pass(g, clean) {
-    if (next === 0) { running = true; clock = 0; }   // the clock starts at the first gate
-    g.state = clean ? 1 : 2; if (!clean) penalty += MISS;
-    next++;
-    if (next === N) {
-      done = true; running = false;
-      const total = clock + penalty, before = record; if (!before || total < before) record = total;
-      toast(`LVL 3 GOTOVO · ${timeText(clock)}${penalty ? ' + ' + penalty + ' s kazne = ' + timeText(total) : ''}${!before ? '' : total < before ? ' · novi rekord' : ' · rekord ' + timeText(before)}`, 'ok', 9, true);
-    } else toast(clean ? `VRATA ${next}/${N}` : `VRATA ${next}/${N} PROMAŠENA · +${MISS} s`, clean ? 'ok' : 'bad', 1.6);
-    paint();
+  function bezKolinearnih(r) {
+    const out = r.slice();
+    for (let promjena = true; promjena && out.length > 3;) {
+      promjena = false;
+      for (let i = 0; i < out.length; i++) {
+        const n = out.length, p = out[(i + n - 1) % n], c = out[i], q = out[(i + 1) % n];
+        const ax = c[0] - p[0], ay = c[1] - p[1], bx = q[0] - c[0], by = q[1] - c[1];
+        const la = Math.hypot(ax, ay), lb = Math.hypot(bx, by);
+        if (la < 0.2 || Math.abs(ax * by - ay * bx) < 0.04 * la * lb) { out.splice(i, 1); promjena = true; break; }
+      }
+    }
+    return out;
   }
-  return {
-    // every physics step: has the hull touched a pylon, and has the ship's centre crossed the plane of the next gate?
-    check() {
-      if (level !== 3 || done || S.dead) return;
-      for (const p of pylons) {
-        if (p.down) continue;
-        const far = SHIP_BR + R_BASE; if (Math.abs(S.pos.x - p.base.x) > far || Math.abs(S.pos.z - p.base.z) > far) continue;
-        for (const [hx, hy, hz, hr] of HULL) {
-          _c.set(hx, hy, hz).applyQuaternion(S.quat).add(S.pos);
-          const up = _c.y - p.base.y; if (up < -hr || up > H + hr) continue;
-          const reach = R_BASE + (R_TIP - R_BASE) * clamp(up / H, 0, 1) + hr, dx = _c.x - p.base.x, dz = _c.z - p.base.z;   // the pylon narrows towards its tip
-          if (dx * dx + dz * dz < reach * reach) { p.down = true; penalty += HIT; paint(); toast(`STUP SRUŠEN · +${HIT} s`, 'bad', 1.8); break; }
+  // smallest rectangle around a footprint: centre c, axis a along the longer side, axis b, half sides ha >= hb
+  function okvir(r) {
+    let best = null;
+    for (let i = 0; i < r.length; i++) {
+      const p = r[i], q = r[(i + 1) % r.length];
+      let ux = q[0] - p[0], uy = q[1] - p[1];
+      const l = Math.hypot(ux, uy); if (l < 1e-6) continue;
+      ux /= l; uy /= l;
+      let a0 = 1e9, a1 = -1e9, b0 = 1e9, b1 = -1e9;
+      for (const s of r) {
+        const a = s[0] * ux + s[1] * uy, b = -s[0] * uy + s[1] * ux;
+        if (a < a0) a0 = a; if (a > a1) a1 = a; if (b < b0) b0 = b; if (b > b1) b1 = b;
+      }
+      const A = (a1 - a0) * (b1 - b0);
+      if (!best || A < best.A) best = { A, ux, uy, a0, a1, b0, b1 };
+    }
+    if (!best) return { c: r[0], a: [1, 0], b: [0, 1], ha: .5, hb: .5 };
+    const { ux, uy, a0, a1, b0, b1 } = best;
+    const ca = (a0 + a1) / 2, cb = (b0 + b1) / 2;
+    const o = { c: [ca * ux - cb * uy, ca * uy + cb * ux], a: [ux, uy], b: [-uy, ux], ha: (a1 - a0) / 2, hb: (b1 - b0) / 2 };
+    return o.hb > o.ha ? { c: o.c, a: o.b, b: [-o.a[0], -o.a[1]], ha: o.hb, hb: o.ha } : o;
+  }
+  // a ring moved inwards by d; null when that cannot be done without overlap
+  function uvuci(r, d) {
+    const n = r.length, out = [];
+    for (let i = 0; i < n; i++) {
+      const p = r[(i + n - 1) % n], c = r[i], q = r[(i + 1) % n];
+      let e0x = c[0] - p[0], e0y = c[1] - p[1], e1x = q[0] - c[0], e1y = q[1] - c[1];
+      const l0 = Math.hypot(e0x, e0y), l1 = Math.hypot(e1x, e1y);
+      if (l0 < 1e-6 || l1 < 1e-6) return null;
+      e0x /= l0; e0y /= l0; e1x /= l1; e1y /= l1;
+      const k = 1 + e0y * e1y + e0x * e1x;
+      if (k < 0.25) return null;
+      out.push([c[0] + (-e0y - e1y) * d / k, c[1] + (e0x + e1x) * d / k]);
+    }
+    if (!(povrsina(out) > 0.12 * povrsina(r))) return null;
+    for (let i = 0; i < n; i++) {
+      const a = r[i], b = r[(i + 1) % n], a2 = out[i], b2 = out[(i + 1) % n];
+      if ((b[0] - a[0]) * (b2[0] - a2[0]) + (b[1] - a[1]) * (b2[1] - a2[1]) <= 0) return null;
+      if (!uPrstenu(a2[0], a2[1], r)) return null;
+    }
+    return out;
+  }
+  const v2 = p => new THREE.Vector2(p[0], p[1]);
+  function trokuti(r, rupe) { return THREE.ShapeUtils.triangulateShape(r.map(v2), rupe.map(h => h.map(v2))); }
+  function odrediKrov(o) {
+    if (o.vrsta === 'dimnjak' || o.vrsta === 'sitno' || o.rupe.length) return { oblik: 'ravan' };
+    if (o.popunjenost >= 0.93 || o.visina < 2.6) return { oblik: 'ravan' };
+    let hk = clamp(2 * o.visina * (1 - o.popunjenost), 0.8, 0.55 * o.visina);
+    if (o.pravokutnost >= 0.8 && o.obb.hb >= 1.2) {
+      hk = Math.min(hk, o.obb.hb * 1.15);
+      return { oblik: (o.izduzenost < 1.25 || o.tlocrt > 260) ? 'četverostrešan' : 'dvostrešan', hk };
+    }
+    const d0 = 0.8 * o.tlocrt / opseg(o.cist);
+    for (const d of [d0, d0 / 2]) {
+      const unutarnji = uvuci(o.cist, d);
+      if (unutarnji) return { oblik: 'skošen', hk: Math.min(hk, d * 1.15), d, unutarnji };
+    }
+    return { oblik: 'ravan' };
+  }
+
+  // ---- a mesh under construction. Kinds of surface: 0 wall, 1 pitched roof, 2 flat roof, 3 detail, 10 ground, 11 water,
+  //      12 pitch, 13 edge of the slab, 14 table, 20 forest, 21 field ----
+  class Mreza {
+    constructor(kap = 1 << 14) {
+      this.kap = kap; this.k = 0; this.ni = 0;
+      this.p = new Float32Array(kap * 3); this.n = new Int8Array(kap * 3); this.c = new Uint8Array(kap * 3);
+      this.u = new Float32Array(kap * 4); this.m = new Uint8Array(kap * 4); this.i = new Uint32Array(kap * 6);
+    }
+    static vece(staro, duljina) { const novo = new staro.constructor(duljina); novo.set(staro); return novo; }
+    v(x, y, h, nx, ny, nh, c, u0, u1, u2, u3, vrsta, stil, id) {
+      if (this.k === this.kap) {
+        this.kap *= 2;
+        this.p = Mreza.vece(this.p, this.kap * 3); this.n = Mreza.vece(this.n, this.kap * 3); this.c = Mreza.vece(this.c, this.kap * 3);
+        this.u = Mreza.vece(this.u, this.kap * 4); this.m = Mreza.vece(this.m, this.kap * 4);
+      }
+      const k = this.k, k3 = k * 3, k4 = k * 4;
+      this.p[k3] = x; this.p[k3 + 1] = h; this.p[k3 + 2] = -y;
+      this.n[k3] = Math.round(nx * 127); this.n[k3 + 1] = Math.round(nh * 127); this.n[k3 + 2] = Math.round(-ny * 127);
+      this.c[k3] = c[0]; this.c[k3 + 1] = c[1]; this.c[k3 + 2] = c[2];
+      this.u[k4] = u0; this.u[k4 + 1] = u1; this.u[k4 + 2] = u2; this.u[k4 + 3] = u3;
+      this.m[k4] = vrsta; this.m[k4 + 1] = stil; this.m[k4 + 2] = id[0]; this.m[k4 + 3] = id[1];
+      return this.k++;
+    }
+    tri(a, b, c) {
+      if (this.ni + 3 > this.i.length) this.i = Mreza.vece(this.i, this.i.length * 2);
+      this.i[this.ni++] = a; this.i[this.ni++] = b; this.i[this.ni++] = c;
+    }
+    quad(a, b, c, d) { this.tri(a, b, c); this.tri(a, c, d); }
+    // the geometry, with a bounding sphere worked out here because the arrays are dropped once they are on the graphics card
+    geometrija(uv = true) {
+      const g = new THREE.BufferGeometry(), k = this.k;
+      if (!k || !this.ni) return null;
+      const atribut = (polje, sirina, normalizirano) => { const at = new THREE.BufferAttribute(polje, sirina, normalizirano); at.onUpload(function () { this.array = null; }); return at; };
+      let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9, z0 = 1e9, z1 = -1e9;
+      for (let i = 0; i < k * 3; i += 3) { const x = this.p[i], y = this.p[i + 1], z = this.p[i + 2]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (z < z0) z0 = z; if (z > z1) z1 = z; }
+      g.setAttribute('position', atribut(this.p.slice(0, k * 3), 3, false));
+      g.setAttribute('normal', atribut(this.n.slice(0, k * 3), 3, true));
+      g.setAttribute('aBoja', atribut(this.c.slice(0, k * 3), 3, true));
+      if (uv) g.setAttribute('aUv', atribut(this.u.slice(0, k * 4), 4, false));
+      g.setAttribute('aMeta', atribut(this.m.slice(0, k * 4), 4, true));
+      const ind = new THREE.BufferAttribute(k > 65535 ? this.i.slice(0, this.ni) : new Uint16Array(this.i.subarray(0, this.ni)), 1);
+      ind.onUpload(function () { this.array = null; }); g.setIndex(ind);
+      g.boundingSphere = new THREE.Sphere(new V3((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2), Math.hypot(x1 - x0, y1 - y0, z1 - z0) / 2);
+      g.userData.trokuta = this.ni / 3;
+      this.p = this.n = this.c = this.u = this.m = this.i = null;
+      return g;
+    }
+  }
+  function zidovi(M, r, y0, y1, c, stil, id, rupa, vrsta = 0) {
+    const s = (povrsina(r) > 0 ? 1 : -1) * (rupa ? -1 : 1), H = y1 - y0;
+    for (let i = 0; i < r.length; i++) {
+      const p = r[i], q = r[(i + 1) % r.length];
+      const dx = q[0] - p[0], dy = q[1] - p[1], L = Math.hypot(dx, dy);
+      if (L < 0.02) continue;
+      const nx = s * dy / L, ny = -s * dx / L;
+      const a = M.v(p[0], p[1], y0, nx, ny, 0, c, 0, 0, L, H, vrsta, stil, id);
+      const b = M.v(q[0], q[1], y0, nx, ny, 0, c, L, 0, L, H, vrsta, stil, id);
+      const d = M.v(q[0], q[1], y1, nx, ny, 0, c, L, H, L, H, vrsta, stil, id);
+      const e = M.v(p[0], p[1], y1, nx, ny, 0, c, 0, H, L, H, vrsta, stil, id);
+      M.quad(a, b, d, e);
+    }
+  }
+  function kapa(M, r, rupe, y, c, vrsta, id) {
+    const baza = M.k;
+    for (const p of r) M.v(p[0], p[1], y, 0, 0, 1, c, p[0], p[1], 0, 0, vrsta, 0, id);
+    for (const h of rupe) for (const p of h) M.v(p[0], p[1], y, 0, 0, 1, c, p[0], p[1], 0, 0, vrsta, 0, id);
+    if (r.length === 3 && !rupe.length) { M.tri(baza, baza + 1, baza + 2); return; }
+    if (r.length === 4 && !rupe.length) {       // a quadrilateral needs no triangulator; cut it along the diagonal that keeps both halves the same way round
+      const s = (a, b, c) => (r[b][0] - r[a][0]) * (r[c][1] - r[a][1]) - (r[b][1] - r[a][1]) * (r[c][0] - r[a][0]);
+      if (s(0, 1, 2) * s(0, 2, 3) > 0) { M.tri(baza, baza + 1, baza + 2); M.tri(baza, baza + 2, baza + 3); }
+      else { M.tri(baza + 1, baza + 2, baza + 3); M.tri(baza + 1, baza + 3, baza); }
+      return;
+    }
+    for (const t of trokuti(r, rupe)) M.tri(baza + t[0], baza + t[1], baza + t[2]);
+  }
+  function krovNadPravokutnikom(M, o, ye, hk, naCetiriVode, bojaKrova, bojaZida, id) {
+    const { c, a, b, ha, hb } = o.obb;
+    const pr = Math.min(0.45, hb * 0.18);
+    const yr = ye + hk, yp = ye - pr * hk / hb;
+    const T = (sa, sb) => [c[0] + a[0] * sa + b[0] * sb, c[1] + a[1] * sa + b[1] * sb];
+    const kosina = Math.hypot(hb + pr, yr - yp);
+    const ploha = (tocke, nx, ny, nh) => {
+      const l = Math.hypot(nx, ny, nh);
+      return tocke.map(([t, h, u, v]) => M.v(t[0], t[1], h, nx / l, ny / l, nh / l, bojaKrova, u, v, 0, 0, 1, 0, id));
+    };
+    if (!naCetiriVode) {
+      const d = ha + 0.2;
+      for (const s of [1, -1]) {
+        const q = ploha([[T(-d, 0), yr, 0, kosina], [T(d, 0), yr, 2 * d, kosina], [T(d, s * (hb + pr)), yp, 2 * d, 0], [T(-d, s * (hb + pr)), yp, 0, 0]], b[0] * s * hk, b[1] * s * hk, hb);
+        M.quad(q[0], q[1], q[2], q[3]);
+        const z1 = M.v(...T(s * ha, -hb), ye, a[0] * s, a[1] * s, 0, bojaZida, 0, 3, 0, 0, 0, 0, id);
+        const z2 = M.v(...T(s * ha, hb), ye, a[0] * s, a[1] * s, 0, bojaZida, 0, 3, 0, 0, 0, 0, id);
+        const z3 = M.v(...T(s * ha, 0), yr, a[0] * s, a[1] * s, 0, bojaZida, 0, 3, 0, 0, 0, 0, id);
+        M.tri(z1, z2, z3);
+      }
+      return;
+    }
+    const r = Math.max(0, ha - hb);
+    for (const s of [1, -1]) {
+      const q = ploha([[T(-r, 0), yr, 0, kosina], [T(r, 0), yr, 2 * r, kosina], [T(ha + pr, s * (hb + pr)), yp, 2 * r + hb, 0], [T(-ha - pr, s * (hb + pr)), yp, -hb, 0]], b[0] * s * hk, b[1] * s * hk, hb);
+      M.quad(q[0], q[1], q[2], q[3]);
+      const t = ploha([[T(s * r, 0), yr, hb, kosina], [T(s * (ha + pr), hb + pr), yp, 2 * hb, 0], [T(s * (ha + pr), -hb - pr), yp, 0, 0]], a[0] * s * hk, a[1] * s * hk, hb);
+      M.tri(t[0], t[1], t[2]);
+    }
+  }
+  function krovSkosen(M, o, ye, k, bojaKrova, id) {
+    const r = o.cist, u = k.unutarnji, yr = ye + k.hk, kosina = Math.hypot(k.d, k.hk);
+    for (let i = 0; i < r.length; i++) {
+      const j = (i + 1) % r.length, p = r[i], q = r[j];
+      const dx = q[0] - p[0], dy = q[1] - p[1], L = Math.hypot(dx, dy) || 1;
+      let nx = dy / L * k.hk, ny = -dx / L * k.hk, nh = k.d;
+      const l = Math.hypot(nx, ny, nh); nx /= l; ny /= l; nh /= l;
+      const a = M.v(p[0], p[1], ye, nx, ny, nh, bojaKrova, 0, 0, 0, 0, 1, 0, id);
+      const b = M.v(q[0], q[1], ye, nx, ny, nh, bojaKrova, L, 0, 0, 0, 1, 0, id);
+      const c = M.v(u[j][0], u[j][1], yr, nx, ny, nh, bojaKrova, L, kosina, 0, 0, 1, 0, id);
+      const d = M.v(u[i][0], u[i][1], yr, nx, ny, nh, bojaKrova, 0, kosina, 0, 0, 1, 0, id);
+      M.quad(a, b, c, d);
+    }
+    kapa(M, u, [], yr, bojaKrova, 1, id);
+  }
+  function traka(G, t, sirina, y, c, vrsta, id) {
+    const n = t.length, lijevo = [], desno = [];
+    for (let i = 0; i < n; i++) {
+      const p = t[Math.max(0, i - 1)], q = t[Math.min(n - 1, i + 1)], s = t[i];
+      let ax = s[0] - p[0], ay = s[1] - p[1], bx = q[0] - s[0], by = q[1] - s[1];
+      const la = Math.hypot(ax, ay) || 1, lb = Math.hypot(bx, by) || 1;
+      if (i === 0) { ax = bx; ay = by; } else { ax /= la; ay /= la; }
+      if (i === n - 1) { bx = ax; by = ay; } else { bx /= lb; by /= lb; }
+      if (i === 0) { ax /= lb; ay /= lb; }
+      let tx = ax + bx, ty = ay + by; const lt = Math.hypot(tx, ty) || 1; tx /= lt; ty /= lt;
+      const m = (sirina / 2) / Math.max(0.45, tx * ax + ty * ay);
+      lijevo.push(G.v(s[0] - ty * m, s[1] + tx * m, y, 0, 0, 1, c, 0, 0, 0, 0, vrsta, 0, id));
+      desno.push(G.v(s[0] + ty * m, s[1] - tx * m, y, 0, 0, 1, c, 0, 0, 0, 0, vrsta, 0, id));
+    }
+    for (let i = 0; i < n - 1; i++) G.quad(lijevo[i], desno[i], desno[i + 1], lijevo[i + 1]);
+  }
+
+  // ---- data: every file in zagreb/ is a script that hands its content to ZG ----
+  const ceka = new Map();
+  const stiglo = (naziv, v) => { const c = ceka.get(naziv); if (c) { ceka.delete(naziv); c(v); } };
+  window.ZG = {
+    d(naziv, b64) { const s = atob(b64), n = s.length, u = new Uint8Array(n); for (let i = 0; i < n; i++) u[i] = s.charCodeAt(i); stiglo(naziv, u.buffer); },
+    j(naziv, obj) { stiglo(naziv, obj); },
+  };
+  function ucitaj(naziv) {
+    return new Promise((res, rej) => {
+      ceka.set(naziv, res);
+      const s = document.createElement('script'); s.src = 'zagreb/' + naziv + '.js';
+      s.onload = () => s.remove(); s.onerror = () => { ceka.delete(naziv); s.remove(); rej(new Error('zagreb/' + naziv + '.js')); };
+      document.head.append(s);
+    });
+  }
+  const ucitajIliNista = naziv => ucitaj(naziv).catch(() => null);
+
+  // ---- terrain: two grids of heights. Everything that stands on the ground asks visina(x, y). ----
+  let VAN = null, UNU = null, DNO = 0;          // outer and inner grid, and the underside of the slab
+  const PL = { x0: -48000, y0: -40000, x1: 48000, y1: 24000 };
+  function mrezaIz(o) {
+    const s = atob(o.h), n = o.nx * o.ny, h = new Float32Array(n);
+    for (let i = 0; i < n; i++) { const v = s.charCodeAt(2 * i) | s.charCodeAt(2 * i + 1) << 8; h[i] = (v > 32767 ? v - 65536 : v) / 10; }
+    return { x0: o.x0, y0: o.y0, korak: o.korak, nx: o.nx, ny: o.ny, h, x1: o.x0 + (o.nx - 1) * o.korak, y1: o.y0 + (o.ny - 1) * o.korak };
+  }
+  // a cell is cut into two triangles along the same diagonal as the drawn surface, so whatever is put at this height lies exactly on it
+  function visinaMreze(g, x, y) {
+    const fx = clamp((x - g.x0) / g.korak, 0, g.nx - 1.0001), fy = clamp((y - g.y0) / g.korak, 0, g.ny - 1.0001);
+    const i = Math.floor(fx), j = Math.floor(fy), u = fx - i, v = fy - j, k = j * g.nx + i;
+    const a = g.h[k], b = g.h[k + 1], c = g.h[k + g.nx], d = g.h[k + g.nx + 1];
+    return u >= v ? a + (b - a) * u + (d - b) * v : a + (d - c) * u + (c - a) * v;
+  }
+  function visina(x, y) {
+    if (x < PL.x0 || x > PL.x1 || y < PL.y0 || y > PL.y1) return DNO;      // off the slab there is only the table
+    return x > UNU.x0 && x < UNU.x1 && y > UNU.y0 && y < UNU.y1 ? visinaMreze(UNU, x, y) : visinaMreze(VAN, x, y);
+  }
+  // the terrain as pieces of `celija` cells, so that the pieces out of view are not drawn
+  function komadiTerena(g, celija, preskoci, rijetko) {
+    const out = [], K = rijetko;                 // K = 2 keeps every second node (phones)
+    for (let cj = 0; cj < g.ny - 1; cj += celija) for (let ci = 0; ci < g.nx - 1; ci += celija) {
+      const i1 = Math.min(ci + celija, g.nx - 1), j1 = Math.min(cj + celija, g.ny - 1);
+      const w = Math.floor((i1 - ci) / K) + 1, hh = Math.floor((j1 - cj) / K) + 1;
+      const poz = new Float32Array(w * hh * 3), nor = new Int8Array(w * hh * 3);
+      let lo = 1e9, hi = -1e9;
+      for (let b = 0; b < hh; b++) for (let a = 0; a < w; a++) {
+        const i = ci + a * K, j = cj + b * K, k = (b * w + a) * 3, h = g.h[j * g.nx + i];
+        const ia = Math.max(i - 1, 0), ib = Math.min(i + 1, g.nx - 1), ja = Math.max(j - 1, 0), jb = Math.min(j + 1, g.ny - 1);
+        const hx = (g.h[j * g.nx + ib] - g.h[j * g.nx + ia]) / ((ib - ia) * g.korak), hy = (g.h[jb * g.nx + i] - g.h[ja * g.nx + i]) / ((jb - ja) * g.korak);
+        const l = Math.hypot(hx, 1, hy);
+        poz[k] = g.x0 + i * g.korak; poz[k + 1] = h; poz[k + 2] = -(g.y0 + j * g.korak);
+        nor[k] = Math.round(-hx / l * 127); nor[k + 1] = Math.round(127 / l); nor[k + 2] = Math.round(hy / l * 127);
+        if (h < lo) lo = h; if (h > hi) hi = h;
+      }
+      const ind = [];
+      for (let b = 0; b < hh - 1; b++) for (let a = 0; a < w - 1; a++) {
+        if (preskoci && preskoci(g.x0 + (ci + a * K) * g.korak, g.y0 + (cj + b * K) * g.korak, K * g.korak)) continue;
+        const p = b * w + a, q = p + 1, r = p + w, s = r + 1;
+        ind.push(p, q, s, p, s, r);
+      }
+      if (!ind.length) continue;
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(poz, 3));
+      geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3, true));
+      geo.setIndex(new THREE.BufferAttribute(w * hh > 65535 ? new Uint32Array(ind) : new Uint16Array(ind), 1));
+      const xa = g.x0 + ci * g.korak, xb = g.x0 + i1 * g.korak, ya = g.y0 + cj * g.korak, yb = g.y0 + j1 * g.korak;
+      geo.boundingSphere = new THREE.Sphere(new V3((xa + xb) / 2, (lo + hi) / 2, -(ya + yb) / 2), Math.hypot(xb - xa, hi - lo, yb - ya) / 2);
+      out.push(geo);
+    }
+    return out;
+  }
+
+  // ---- shaders ----
+  const SUM = `
+    float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123); }
+    float sum(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
+      return mix(mix(hash(i), hash(i+vec2(1.0,0.0)), f.x), mix(hash(i+vec2(0.0,1.0)), hash(i+vec2(1.0,1.0)), f.x), f.y); }
+    const vec3 SVJETLO = vec3(-0.55, 0.62, 0.56);   // sun from the south-west
+    const vec3 OBZOR = vec3(0.925, 0.925, 0.895);   // what everything fades to far away
+  `;
+  // the ship's shadow on the drawing: the ship is taken as a flattened ellipsoid
+  const SJENA = `
+    uniform mat3 uBrodR; uniform vec3 uBrodP; uniform float uBrod;
+    float sjenaBroda(vec3 w){
+      vec3 q = (uBrodR * (w - uBrodP)) / vec3(185.0, 62.0, 520.0), d = (uBrodR * SVJETLO) / vec3(185.0, 62.0, 520.0);
+      float t = -dot(q, d) / dot(d, d);
+      if (t <= 0.0) return 1.0;
+      float meko = clamp(t * length(d) * 0.9, 0.0, 1.0) * 0.5;     // the higher the ship, the softer the edge
+      return 1.0 - uBrod * 0.34 * (1.0 - smoothstep(0.92 - meko, 1.02 + meko, length(q + t * d)));
+    }
+    vec3 izmaglica(vec3 c, float daljina){ return mix(c, OBZOR, 1.0 - exp(-pow(daljina / 52000.0, 1.6))); }
+  `;
+  const uVrijeme = { value: 0 }, uBrodR = { value: new THREE.Matrix3() }, uBrodP = { value: new V3() }, uBrod = { value: 1 };
+  const DEBLJINA = 420;
+  const matCrtez = new THREE.ShaderMaterial({
+    side: THREE.DoubleSide,
+    uniforms: { uVrijeme, uBrodR, uBrodP, uBrod, uDno: { value: 0 },
+                uProzori: { value: PROZORI.map(p => p ? new THREE.Vector4(p.razmak, p.sirina, p.visina, p.kat) : new THREE.Vector4()) } },
+    vertexShader: `
+      attribute vec3 aBoja; attribute vec4 aUv; attribute vec4 aMeta;
+      varying vec3 vBoja; varying vec4 vUv; varying float vVrsta; varying float vStil; varying vec3 vN; varying vec3 vNv; varying vec3 vW; varying vec2 vId; varying float vDaljina;
+      void main(){
+        vBoja = aBoja; vUv = aUv; vVrsta = aMeta.x * 255.0; vStil = aMeta.y * 255.0; vId = aMeta.zw; vN = normal; vNv = normalMatrix * normal; vW = position;
+        vec4 mv = modelViewMatrix * vec4(position, 1.0); vDaljina = length(mv.xyz);
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: `
+      precision highp float;
+      layout(location = 1) out highp vec4 gOzn;
+      uniform float uVrijeme; uniform vec4 uProzori[${PROZORI.length}]; uniform float uDno;
+      varying vec3 vBoja; varying vec4 vUv; varying float vVrsta; varying float vStil; varying vec3 vN; varying vec3 vNv; varying vec3 vW; varying vec2 vId; varying float vDaljina;
+      ${SUM}
+      ${SJENA}
+      void main(){
+        vec3 n = normalize(vN); vec3 c = vBoja;
+        float vrsta = floor(vVrsta + 0.5);
+        float t = dot(n, SVJETLO), ton = 1.0;
+        if (vrsta < 0.5) {                                             // wall: three tones by the side it faces
+          ton = t > 0.2 ? 0.96 : (t > -0.4 ? 0.83 : 0.71);
+          ton *= mix(0.93, 1.0, smoothstep(0.0, 2.5, vUv.y));
+          vec4 w = uProzori[int(vStil + 0.5)];
+          float L = vUv.z, H = vUv.w;
+          float broj = floor((L - 0.7) / max(w.x, 0.01));
+          if (w.x > 0.0 && broj >= 1.0 && H >= 2.3) {
+            float katova = max(1.0, floor(H / w.w + 0.4));
+            float fh = H / katova;
+            float u = (vUv.x - (L - broj * w.x) * 0.5) / w.x, v = vUv.y / fh;
+            if (u > 0.0 && u < broj) {
+              vec2 d = abs(vec2(fract(u) - 0.5, fract(v) - 0.56)) - vec2(w.y / w.x, w.z / fh) * 0.5;
+              float au = fwidth(u) * 1.2, av = fwidth(v) * 1.2;
+              float unutra = (1.0 - smoothstep(-au, au, d.x)) * (1.0 - smoothstep(-av, av, d.y));
+              float px = (w.y / w.x) / max(fwidth(u), 1e-5);
+              float rub = max(d.x * w.x, d.y * fh);
+              float precka = 1.0 - smoothstep(0.03, 0.07, abs(fract(u) - 0.5) * w.x);
+              float okvir = max(smoothstep(-0.17, -0.09, rub), precka) * smoothstep(5.0, 9.0, px);
+              vec3 prozor = mix(vec3(0.38, 0.47, 0.55), vec3(0.23, 0.19, 0.17), okvir * 0.85);
+              c = mix(c, prozor, unutra * mix(0.3, 1.0, smoothstep(2.0, 5.0, px)) * smoothstep(0.5, 1.4, px));
+            }
+          }
+        } else if (vrsta < 1.5) {                                      // pitched roof: a sunny and a shaded side, rows of tiles
+          ton = t > 0.5 ? 1.0 : 0.80;
+          float red = 1.0 - smoothstep(0.0, 0.13, abs(fract(vUv.y / 0.55) - 0.5));
+          c *= 1.0 - 0.14 * red * smoothstep(2.5, 6.0, 0.55 / max(fwidth(vUv.y), 1e-5));
+        } else if (vrsta < 2.5) { ton = 1.0;
+        } else if (vrsta < 3.5) { ton = n.y > 0.9 ? 1.0 : (t > 0.2 ? 0.93 : 0.78);
+        } else if (vrsta > 12.5 && vrsta < 13.5) {                     // edge of the slab: earth above, a darker base below
+          ton = t > 0.2 ? 0.92 : 0.74;
+          if (vW.y < uDno + ${(DEBLJINA * 0.3).toFixed(1)}) c *= vec3(0.78, 0.74, 0.70);
+        } else if (vrsta > 13.5) {                                     // the table: paper, with the slab's soft shadow on it
+          vec2 q = abs(vW.xz - vec2(${(0.887 * DEBLJINA / 2).toFixed(1)}, ${(-8000 - 0.903 * DEBLJINA / 2).toFixed(1)})) - vec2(48000.0, 32000.0);
+          float sd = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
+          c *= 1.0 - 0.22 * (1.0 - smoothstep(-80.0, 1400.0, sd));
         }
+        float mrlja = sum(vW.xz / 38.0) * 0.6 + sum(vW.xz / 9.0) * 0.4;
+        if (vrsta > 13.5) mrlja = 0.75;
+        c *= ton * (0.94 + 0.08 * mrlja) * sjenaBroda(vW);
+        gl_FragColor = vec4(izmaglica(c, vDaljina), 1.0);
+        gOzn = vec4(normalize(vNv).xy * 0.5 + 0.5, vId);
+      }`,
+  });
+  // The terrain has no colour of its own: it takes it from the pictures of the ground (areas, roads and footprints painted
+  // from above, at three scales) and shades it by its slope.
+  const uTlo = [0, 1, 2].map(() => ({ t: { value: null }, m: { value: new THREE.Vector4(0, 0, 1, 0) }, ima: { value: 0 } }));
+  const matTeren = new THREE.ShaderMaterial({
+    side: THREE.DoubleSide,
+    uniforms: { uVrijeme, uBrodR, uBrodP, uBrod, uPloca: { value: new THREE.Vector3(...hex(TLO.ploca).map(v => v / 255)) },
+                tTlo0: uTlo[0].t, tTlo1: uTlo[1].t, tTlo2: uTlo[2].t, uTlo0: uTlo[0].m, uTlo1: uTlo[1].m, uTlo2: uTlo[2].m,
+                uIma: { value: new THREE.Vector3() } },
+    vertexShader: `
+      varying vec3 vW; varying vec3 vN; varying vec3 vGore; varying float vDaljina;
+      void main(){
+        vW = position; vN = normal; vGore = normalMatrix * vec3(0.0, 1.0, 0.0);
+        vec4 mv = modelViewMatrix * vec4(position, 1.0); vDaljina = length(mv.xyz);
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: `
+      precision highp float;
+      layout(location = 1) out highp vec4 gOzn;
+      uniform float uVrijeme; uniform vec3 uPloca; uniform vec3 uIma;
+      uniform sampler2D tTlo0; uniform sampler2D tTlo1; uniform sampler2D tTlo2; uniform vec4 uTlo0; uniform vec4 uTlo1; uniform vec4 uTlo2;
+      varying vec3 vW; varying vec3 vN; varying vec3 vGore; varying float vDaljina;
+      ${SUM}
+      ${SJENA}
+      float unutar(vec2 u){ vec2 d = abs(u - 0.5); return 1.0 - smoothstep(0.44, 0.49, max(d.x, d.y)); }
+      void main(){
+        vec2 p = vW.xz;
+        vec4 c = vec4(uPloca, 0.0);
+        vec2 u2 = (p - uTlo2.xy) * uTlo2.zw + 0.5, u1 = (p - uTlo1.xy) * uTlo1.zw + 0.5, u0 = (p - uTlo0.xy) * uTlo0.zw + 0.5;
+        if (uIma.z > 0.5) c = texture2D(tTlo2, u2);
+        if (uIma.y > 0.5) c = mix(c, texture2D(tTlo1, u1), unutar(u1));
+        if (uIma.x > 0.5) c = mix(c, texture2D(tTlo0, u0), unutar(u0));
+        vec3 b = c.rgb;
+        // water: short light strokes that drift slowly
+        float val = sin(p.y * 0.5 + sin(p.x * 0.06 + uVrijeme * 0.3) * 2.0 + sum(p / 23.0) * 6.0);
+        float potez = smoothstep(0.92, 0.99, val) * smoothstep(0.45, 0.62, sum(p / 31.0 + uVrijeme * 0.015));
+        b = mix(b, vec3(1.0), potez * 0.55 * smoothstep(0.6, 0.95, c.a) * (1.0 - smoothstep(2500.0, 6000.0, vDaljina)));
+        vec3 n = normalize(vN);
+        float nagib = length(n.xz) / max(n.y, 0.05);
+        float osuncano = smoothstep(0.30, 0.82, dot(n, SVJETLO));
+        b *= mix(1.0, mix(0.68, 1.06, osuncano), smoothstep(0.04, 0.16, nagib));     // flat land stays as it is, slopes get shade
+        b *= sjenaBroda(vW);
+        gl_FragColor = vec4(izmaglica(b, vDaljina), 1.0);
+        // the surface faces "up" everywhere: folds of the terrain get no line, only the outline of a hill does (a jump in depth)
+        gOzn = vec4(normalize(vGore).xy * 0.5 + 0.5, 0.08, 0.03);
+      }`,
+  });
+  // the pictures of the ground are painted with this, looking straight down; alpha says "water"
+  const matTlo = new THREE.ShaderMaterial({
+    side: THREE.DoubleSide,
+    vertexShader: `
+      attribute vec3 aBoja; attribute vec4 aMeta; varying vec3 vBoja; varying float vVrsta; varying vec3 vW;
+      void main(){ vBoja = aBoja; vVrsta = aMeta.x * 255.0; vW = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: `
+      precision highp float;
+      varying vec3 vBoja; varying float vVrsta; varying vec3 vW;
+      ${SUM}
+      void main(){
+        vec3 c = vBoja; float vrsta = floor(vVrsta + 0.5);
+        vec2 p = vW.xz;
+        if (vrsta > 11.5 && vrsta < 12.5) c *= 1.0 - 0.05 * step(0.5, fract((p.x + p.y) / 12.0));       // pitch: mown stripes
+        else if (vrsta > 19.5 && vrsta < 20.5) {                                                         // forest: crowns, darker between them
+          float k = sum(p / 15.0) * 0.6 + sum(p / 6.0) * 0.4;
+          c *= 0.90 + 0.16 * smoothstep(0.35, 0.65, k);
+          c *= 0.94 + 0.10 * sum(p / 140.0);
+        } else if (vrsta > 20.5 && vrsta < 21.5) {                                                       // fields: strips of slightly different crops
+          float traka = floor((p.x * 0.83 + p.y * 0.55) / 46.0);
+          c *= 0.93 + 0.12 * hash(vec2(traka, floor((p.y * 0.83 - p.x * 0.55) / 240.0)));
+        }
+        c *= 0.95 + 0.07 * (sum(p / 38.0) * 0.6 + sum(p / 9.0) * 0.4);                                   // watercolour is never even
+        gl_FragColor = vec4(c, vrsta > 10.5 && vrsta < 11.5 ? 1.0 : 0.0);
+      }`,
+  });
+  // last pass: the sky, ink wherever the object, the facing or the depth changes, and paper
+  const matPapir = new THREE.ShaderMaterial({
+    depthTest: true, depthFunc: THREE.AlwaysDepth, depthWrite: true,
+    uniforms: { tBoja: { value: null }, tOzn: { value: null }, tDubina: { value: null }, uRez: { value: new THREE.Vector2() },
+                uPr: { value: 1 }, uFokus: { value: 1000 }, uBlizu: { value: 20 }, uDaleko: { value: 1 }, uLog: { value: 1 },
+                uProjInv: { value: new THREE.Matrix4() }, uKamera: { value: new THREE.Matrix4() }, uVrijeme,
+                uTinta: { value: new THREE.Vector3(...hex(TINTA).map(v => v / 255)) }, uPapir: { value: new THREE.Vector3(...hex(PAPIR).map(v => v / 255)) } },
+    vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
+    fragmentShader: `
+      precision highp float;
+      uniform sampler2D tBoja; uniform sampler2D tOzn; uniform highp sampler2D tDubina;
+      uniform vec2 uRez; uniform float uPr; uniform float uFokus; uniform float uBlizu; uniform float uDaleko; uniform float uLog;
+      uniform mat4 uProjInv; uniform mat4 uKamera; uniform float uVrijeme; uniform vec3 uTinta; uniform vec3 uPapir;
+      varying vec2 vUv;
+      ${SUM}
+      float metara(float d){ return uBlizu * uDaleko / (uDaleko - d * (uDaleko - uBlizu)); }      // distance along the view from a depth value
+      void main(){
+        vec2 px = 1.0 / uRez;
+        vec2 css = vUv * uRez / uPr;
+        // a hand is not a ruler: the place where an edge is looked for wanders a little
+        vec2 vij = (vec2(sum(css / 46.0), sum(css / 46.0 + 31.7)) - 0.5) * 2.4 + (vec2(sum(css / 7.0), sum(css / 7.0 + 11.3)) - 0.5) * 0.7;
+        vec2 c = (floor((vUv + vij * uPr * px) * uRez) + 0.5) * px;
+        float d0 = texture2D(tDubina, c).x, z0 = metara(d0);
+        float gustoca = uFokus / z0 / uPr;                               // screen pixels per metre at this depth
+        float r = max(1.0, floor(mix(0.55, 0.95, smoothstep(0.5, 3.0, gustoca)) * uPr + 0.5));
+        vec4 i0 = texture2D(tOzn, c);
+        float razlicitih = 0.0, smjer = 0.0, skok = 0.0, trodim = step(0.5, i0.a);
+        vec2 s[4]; s[0] = vec2(1.0, 0.0); s[1] = vec2(0.0, 1.0); s[2] = vec2(1.0, 1.0); s[3] = vec2(-1.0, 1.0);
+        for (int k = 0; k < 4; k++) {
+          vec2 o = s[k] * r * px;
+          vec4 a = texture2D(tOzn, c + o), b = texture2D(tOzn, c - o);
+          float da = texture2D(tDubina, c + o).x, db = texture2D(tDubina, c - o).x;
+          razlicitih += step(0.003, distance(a.ba, i0.ba)) + step(0.003, distance(b.ba, i0.ba));
+          smjer = max(smjer, max(distance(a.rg, i0.rg), distance(b.rg, i0.rg)));
+          skok = max(skok, abs(da + db - 2.0 * d0));                     // zero on a flat surface, not on an edge
+          trodim = max(trodim, max(step(0.5, a.a), step(0.5, b.a)));
+        }
+        float rubOznake = smoothstep(0.5, 2.5, razlicitih);
+        float rm = r * z0 / uFokus;                                      // the sampling radius in metres
+        float skokM = skok * z0 * z0 * (uDaleko - uBlizu) / (uBlizu * uDaleko);
+        float jaka = max(max(smoothstep(0.22, 0.45, smjer) * trodim, smoothstep(0.6 + 1.2 * rm, 1.4 + 2.4 * rm, skokM)), rubOznake * trodim);
+        float snaga = mix(0.10, 1.0, smoothstep(0.30, 1.3, gustoca));    // from far away only the watercolour is left
+        float pritisak = 0.8 + 0.2 * sum(css / 5.0);
+        vec3 boja = texture2D(tBoja, vUv).rgb;
+        if (texture2D(tDubina, vUv).x >= 1.0) {                          // nothing drawn here: the sky, a pale wash that thins towards the horizon
+          vec4 v = uProjInv * vec4(vUv * 2.0 - 1.0, 1.0, 1.0);
+          vec3 dir = normalize((uKamera * vec4(normalize(v.xyz / v.w), 0.0)).xyz);
+          float gore = max(dir.y, 0.0);
+          vec2 q = dir.xz / (gore + 0.18);
+          float oblak = smoothstep(0.52, 0.78, sum(q * 1.3 + uVrijeme * 0.004) * 0.65 + sum(q * 3.1) * 0.35) * smoothstep(0.02, 0.25, gore);
+          boja = mix(OBZOR, vec3(0.74, 0.85, 0.90), smoothstep(0.0, 0.6, gore) * (0.75 + 0.25 * sum(q * 0.7)));
+          boja = mix(boja, uPapir, oblak * 0.75);
+          jaka = 0.0;
+        }
+        boja = mix(boja, uTinta, jaka * 0.9 * snaga * pritisak);
+        float zrno = sum(css / 1.6) * 0.6 + sum(css / 0.8) * 0.4;        // grain of the paper
+        boja *= (0.955 + 0.06 * zrno) * (0.985 + 0.03 * sum(css / 260.0));
+        gl_FragColor = vec4(boja, 1.0);
+        float dd = texture2D(tDubina, vUv).x;
+        gl_FragDepth = dd >= 1.0 ? 1.0 : clamp(log2(1.0 + metara(dd)) * uLog * 0.5, 0.0, 1.0);   // the ship is drawn after this, against the same depth
+      }`,
+  });
+
+  // ---- scenes ----
+  const scena = new THREE.Scene(), korijen = new THREE.Group();          // everything with height: terrain, buildings, edge, table
+  korijen.position.set(0, ZG_SEA, 0); scena.add(korijen);
+  const scenaTla = new THREE.Scene();                                    // colours of the ground, seen from above
+  const scenaPapir = new THREE.Scene(), kameraPapir = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  { const m = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), matPapir); m.frustumCulled = false; scenaPapir.add(m); }
+  const BLIZU = 20, DALEKO = 170000, BROD_DALEKO = 60000;
+  const kamera = new THREE.PerspectiveCamera(52, 1, BLIZU, DALEKO);
+  const svjetlo = new THREE.HemisphereLight(0xe9f0f5, 0xd9c9a8, 1.5); svjetlo.visible = false; scene.add(svjetlo);   // daylight on the hull, in place of the dark of space
+  const lagano = coarse;                                                 // a phone draws less: sparser terrain, buildings nearer only, smaller pictures
+  let rt = null, rtW = 0, rtH = 0;
+  // the sources have to be named wherever the drawing is shown
+  const izvori = document.createElement('div'); izvori.hidden = true;
+  izvori.textContent = 'Zgrade: Grad Zagreb, ZG3D 2022 (Otvorena dozvola) · ostalo © OpenStreetMap contributors';
+  izvori.style.cssText = 'position:absolute;right:12px;bottom:6px;font-size:9px;letter-spacing:.04em;color:rgba(58,47,41,.8);pointer-events:none;z-index:3';
+  game.append(izvori);
+  function velicina() {
+    const v = renderer.getDrawingBufferSize(new THREE.Vector2());
+    const k = clamp(Math.sqrt((lagano ? 2.4e6 : 5.2e6) / (v.x * v.y)), .6, 1.6);       // drawn denser than the screen when there is room
+    const W = Math.max(8, Math.floor(v.x * k)), H = Math.max(8, Math.floor(v.y * k));
+    if (W === rtW && H === rtH) return;
+    rtW = W; rtH = H;
+    if (rt) { rt.depthTexture.dispose(); rt.dispose(); }
+    rt = new THREE.WebGLRenderTarget(W, H, { count: 2, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthTexture: new THREE.DepthTexture(W, H, THREE.UnsignedIntType) });
+    const U = matPapir.uniforms; U.tBoja.value = rt.textures[0]; U.tOzn.value = rt.textures[1]; U.tDubina.value = rt.depthTexture;
+    U.uRez.value.set(W, H); U.uPr.value = W / game.clientWidth;
+  }
+
+  // ---- pictures of the ground: near (follows the ship), middle (follows the ship), far (the whole slab, painted once) ----
+  const SLIKA = lagano ? 2048 : 4096;
+  const RAZINA = [
+    { strana: [6000, 6000], pomak: 600, sloj: 1, rt: null, cx: 1e9, cy: 1e9, treba: true },
+    { strana: [26000, 26000], pomak: 2600, sloj: 2, rt: null, cx: 1e9, cy: 1e9, treba: true },
+    { strana: [96000, 64000], pomak: 1e9, sloj: 3, rt: null, cx: 0, cy: -8000, treba: true },
+  ];
+  const kameraTla = new THREE.OrthographicCamera(-1, 1, 1, -1, 100, 3000);
+  kameraTla.up.set(0, 0, -1);
+  const bojaTla = new THREE.Color(TLO.ploca);
+  function naslikaj(k) {
+    const R = RAZINA[k];
+    if (!R.rt) {
+      const sx = SLIKA, sy = Math.round(SLIKA * R.strana[1] / R.strana[0]);
+      R.rt = new THREE.WebGLRenderTarget(sx, sy, { minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: true, depthBuffer: true, samples: k === 2 ? 4 : 0 });
+      R.rt.texture.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+      uTlo[k].t.value = R.rt.texture;
+    }
+    kameraTla.left = -R.strana[0] / 2; kameraTla.right = R.strana[0] / 2; kameraTla.top = R.strana[1] / 2; kameraTla.bottom = -R.strana[1] / 2;
+    kameraTla.position.set(R.cx, 2000, -R.cy); kameraTla.lookAt(R.cx, 0, -R.cy);
+    kameraTla.updateProjectionMatrix(); kameraTla.updateMatrixWorld();
+    kameraTla.layers.set(R.sloj);
+    const stari = renderer.getRenderTarget();
+    renderer.setRenderTarget(R.rt); renderer.setClearColor(bojaTla, 0); renderer.clear(); renderer.render(scenaTla, kameraTla);
+    renderer.setRenderTarget(stari);
+    uTlo[k].m.value.set(R.cx, -R.cy, 1 / R.strana[0], -1 / R.strana[1]);   // the picture's up is north, the scene's z is south
+    matTeren.uniforms.uIma.value.setComponent(k, 1);
+    R.treba = false; R.zadnje = time;
+  }
+  const idSloja = {};
+  [...SLOJ, 'ploca', 'kolnik', 'pruga', 'otisak'].forEach((ime, i) => { idSloja[ime] = [20 + i * 11, 6 + i * 5]; });
+  const visinaSloja = n => 0.5 + n * 0.5;
+  const KOD = { voda: 11, igraliste: 12, suma: 20, sikara: 20, polje: 21 };
+  // a file of ground (areas and lines, grad_postavke.py) into a mesh for one level of the pictures
+  function* tloUMrezu(buf, x0, y0, jed, razina) {
+    const dv = new DataView(buf), G = new Mreza(1 << 12);
+    const nPov = dv.getUint32(4, true), nLin = dv.getUint32(8, true);
+    let o = 12, posao = 0;
+    const prsten = () => { const n = dv.getUint16(o, true); o += 2; const r = new Array(n); for (let i = 0; i < n; i++, o += 4) r[i] = [x0 + dv.getInt16(o, true) * jed, y0 + dv.getInt16(o + 2, true) * jed]; return r; };
+    for (let i = 0; i < nPov; i++) {
+      const vrsta = POVRSINE[dv.getUint8(o)], np = dv.getUint8(o + 1); o += 2;
+      const r = prsten(), rupe = []; for (let h = 1; h < np; h++) rupe.push(prsten());
+      if (r.length < 3) continue;
+      const sloj = SLOJ.indexOf(vrsta);
+      kapa(G, r, rupe.filter(h => h.length >= 3), visinaSloja(sloj), hex(TLO[vrsta]), KOD[vrsta] || 10, idSloja[vrsta]);
+      if ((posao += r.length) > 1500) { posao = 0; yield; }
+    }
+    for (let i = 0; i < nLin; i++) {
+      const vrsta = LINIJE[dv.getUint8(o)]; o += 2;
+      const t = prsten(), L = CRTE[vrsta], sirina = L.sirina[razina];
+      if (!sirina || t.length < 2) continue;
+      if (L.rub && razina === 0) traka(G, t, sirina + 2.2, visinaSloja(L.sloj - 4), hex(L.rub), 10, idSloja.kolnik);      // the kerb line, under every carriageway
+      traka(G, t, sirina, visinaSloja(L.sloj), hex(L.boja), L.voda ? 11 : 10, idSloja.kolnik);
+      if ((posao += t.length * 2) > 1500) { posao = 0; yield; }
+    }
+    return G.geometrija(false);
+  }
+  // footprints of buildings, painted in the colour of their roofs where the buildings themselves are too far to be built
+  function* otisciUMrezu(buf, x0, y0) {
+    const dv = new DataView(buf), G = new Mreza(1 << 14), y = visinaSloja(26), id = idSloja.otisak;
+    const nPrav = dv.getUint32(4, true), nPol = dv.getUint32(8, true);
+    let o = 12;
+    const boja = (vrsta, kosi, sjeme) => { const p = BOJE[VRSTE_OTISKA[vrsta]] || BOJE['zgrada']; return kosi ? izaberi(p.kosi, sjeme, 2) : izaberi(p.ravan, sjeme, 3); };
+    for (let i = 0; i < nPrav; i++, o += 12) {
+      const cx = x0 + dv.getInt16(o, true) * .5, cy = y0 + dv.getInt16(o + 2, true) * .5, ha = dv.getUint16(o + 4, true) / 10, hb = dv.getUint16(o + 6, true) / 10;
+      const kut = dv.getUint8(o + 8) / 256 * Math.PI, ax = Math.cos(kut), ay = Math.sin(kut), c = boja(dv.getUint8(o + 9), dv.getUint8(o + 10), dv.getUint8(o + 11));
+      const a = G.v(cx - ax * ha + ay * hb, cy - ay * ha - ax * hb, y, 0, 0, 1, c, 0, 0, 0, 0, 10, 0, id), b = G.v(cx + ax * ha + ay * hb, cy + ay * ha - ax * hb, y, 0, 0, 1, c, 0, 0, 0, 0, 10, 0, id);
+      const d = G.v(cx + ax * ha - ay * hb, cy + ay * ha + ax * hb, y, 0, 0, 1, c, 0, 0, 0, 0, 10, 0, id), e = G.v(cx - ax * ha - ay * hb, cy - ay * ha + ax * hb, y, 0, 0, 1, c, 0, 0, 0, 0, 10, 0, id);
+      G.quad(a, b, d, e);
+      if (i % 4000 === 3999) yield;
+    }
+    for (let i = 0; i < nPol; i++) {
+      const c = boja(dv.getUint8(o), dv.getUint8(o + 1), dv.getUint8(o + 2)), n = dv.getUint16(o + 4, true); o += 6;
+      const r = new Array(n); for (let k = 0; k < n; k++, o += 4) r[k] = [x0 + dv.getInt16(o, true) * .5, y0 + dv.getInt16(o + 2, true) * .5];
+      if (n >= 3) kapa(G, r, [], y, c, 10, id);
+      if (i % 300 === 299) yield;
+    }
+    return G.geometrija(false);
+  }
+
+  // ---- buildings: a tile of parts (grad_postavke.py) -> rules -> triangles. Also notes how high the roofs reach, for collisions. ----
+  const RASTER = 16, RN = 125;                                           // roof heights on a 16 m grid, 125 x 125 cells per tile
+  function* zgradeUMrezu(buf, X, Y, T) {
+    const dv = new DataView(buf), M = new Mreza(1 << 15), x0 = PL.x0 + X * 2000, y0 = PL.y0 + Y * 2000;
+    const n = dv.getUint32(4, true), krovovi = T.krovovi = new Float32Array(RN * RN);
+    const korijeni = new Array(n);
+    let o = 8;
+    for (let i = 0; i < n; i++) {
+      const rod = dv.getUint16(o, true), podnozje = dv.getUint16(o + 2, true) / 10, vrh = dv.getUint16(o + 4, true) / 10, popunjenost = dv.getUint8(o + 6) / 100, np = dv.getUint8(o + 7), sjeme = dv.getUint8(o + 8);
+      o += 10;
+      const prstenovi = [];
+      for (let p = 0; p < np; p++) { const m = dv.getUint16(o, true); o += 2; const r = new Array(m); for (let k = 0; k < m; k++, o += 4) r[k] = [x0 + dv.getInt16(o, true) / 10, y0 + dv.getInt16(o + 2, true) / 10]; prstenovi.push(r); }
+      const prsten = prstenovi[0], rupe = prstenovi.slice(1).filter(r => r.length >= 3);
+      if (prsten.length < 3) continue;
+      const tlocrt = Math.abs(povrsina(prsten)) - rupe.reduce((s, r) => s + Math.abs(povrsina(r)), 0);
+      const cist = bezKolinearnih(prsten), obb = okvir(cist);
+      const ob = { podnozje, vrh, visina: vrh - podnozje, popunjenost, prsten, rupe, tlocrt, cist, obb,
+                   pravokutnost: tlocrt / Math.max(4 * obb.ha * obb.hb, 0.01), izduzenost: obb.ha / Math.max(obb.hb, 0.01) };
+      ob.vrsta = VRSTE.find(v => v.kad(ob)).ime; ob.krov = odrediKrov(ob);
+      const kosi = ob.krov.oblik !== 'ravan', nositelj = rod !== 0xFFFF ? korijeni[rod] : null;
+      let b;
+      if (ob.vrsta === 'nadgrađe' && nositelj) b = { zid: tamnije(nositelj.b.zid, 0.95), krov: kosi ? nositelj.b.kosi : tamnije(nositelj.b.zid, 0.86), kosi: nositelj.b.kosi };   // an upper part wears the colours of what it stands on
+      else { const p = BOJE[ob.vrsta] || BOJE['zgrada'], kk = izaberi(p.kosi, sjeme, 2); b = { zid: izaberi(p.zid, sjeme, 1), krov: kosi ? kk : izaberi(p.ravan, sjeme, 3), kosi: kk }; }
+      // a part on the ground stands on the lowest point of the terrain under its footprint; a raised part takes that from its carrier
+      let tlo;
+      if (nositelj) tlo = nositelj.tlo; else { tlo = Infinity; for (const t of prsten) tlo = Math.min(tlo, visina(t[0], t[1])); }
+      if (rod === 0xFFFF) korijeni[i] = { tlo, b };
+      const id = oznaka(X * 7919 + Y * 104729 + i * 31, true);
+      const stil = ob.vrsta === 'nadgrađe' ? (tlocrt >= 25 && ob.visina >= 2.4 ? 5 : 0) : Math.max(0, PROZORI.findIndex(p => p && p.vrsta === ob.vrsta));
+      const detalj = ob.vrsta === 'dimnjak' || ob.vrsta === 'sitno';
+      const ya = tlo + podnozje - (nositelj ? 0 : 0.3), yb = tlo + vrh, k = ob.krov, ye = k.oblik === 'ravan' ? yb : yb - k.hk;
+      zidovi(M, prsten, ya, ye, b.zid, stil, id, false, detalj ? 3 : 0);
+      for (const r of rupe) zidovi(M, r, ya, ye, b.zid, stil, id, true, detalj ? 3 : 0);
+      if (k.oblik === 'ravan') kapa(M, prsten, rupe, yb, b.krov, detalj ? 3 : 2, id);
+      else if (k.oblik === 'skošen') krovSkosen(M, ob, ye, k, b.krov, id);
+      else krovNadPravokutnikom(M, ob, ye, k.hk, k.oblik === 'četverostrešan', b.krov, b.zid, id);
+      // roof heights: every cell whose centre is inside the footprint, and the cell under its centre
+      let ax = 1e9, bx = -1e9, ay = 1e9, by = -1e9;
+      for (const t of prsten) { if (t[0] < ax) ax = t[0]; if (t[0] > bx) bx = t[0]; if (t[1] < ay) ay = t[1]; if (t[1] > by) by = t[1]; }
+      const oznaci = (ci, cj) => { if (ci >= 0 && cj >= 0 && ci < RN && cj < RN && krovovi[cj * RN + ci] < yb) krovovi[cj * RN + ci] = yb; };
+      oznaci(Math.floor((obb.c[0] - x0) / RASTER), Math.floor((obb.c[1] - y0) / RASTER));
+      if (tlocrt > 200) for (let cj = Math.floor((ay - y0) / RASTER); cj <= Math.floor((by - y0) / RASTER); cj++) for (let ci = Math.floor((ax - x0) / RASTER); ci <= Math.floor((bx - x0) / RASTER); ci++)
+        if (uPrstenu(x0 + (ci + .5) * RASTER, y0 + (cj + .5) * RASTER, prsten)) oznaci(ci, cj);
+      if (i % 60 === 59) yield;
+    }
+    return M.geometrija(true);
+  }
+
+  // ---- tiles: what should be loaded follows the ship; loading and building are spread over frames ----
+  const popis = { b0: new Set(), f1: new Set(), g0: new Set(), g1: new Set(), o0: new Set(), of1: new Set() };
+  const plocice = new Map();                     // 'vrsta/X_Y' -> { stanje: 0 loading, 1 waiting to be built, 2 built, 3 failed; mesh, ... }
+  const red = [];                                // generators at work
+  let ucitava = 0, spremno = false, pocelo = false, greska = '';
+  const R_ZGRADE = lagano ? 2400 : 4200;
+  function trazi(vrsta, X, Y, gradi, prioritet) {
+    const kljuc = vrsta + '/' + X + '_' + Y;
+    let T = plocice.get(kljuc);
+    if (T) { T.treba = time; return T; }
+    if (!popis[vrsta].has(X + '_' + Y) || ucitava >= 4) return null;
+    T = { kljuc, vrsta, X, Y, stanje: 0, treba: time, mesh: null };
+    plocice.set(kljuc, T); ucitava++;
+    ucitaj(kljuc).then(buf => { ucitava--; T.stanje = 1; red.push({ T, gen: gradi(buf, T), prioritet }); red.sort((a, b) => a.prioritet - b.prioritet); },
+                       () => { ucitava--; T.stanje = 3; });
+    return T;
+  }
+  function gotovo(T, geo, materijal, sc, slojevi) {
+    T.stanje = 2;
+    if (!geo) return;
+    T.mesh = new THREE.Mesh(geo, materijal);
+    if (slojevi) { T.mesh.layers.disableAll(); for (const s of slojevi) T.mesh.layers.enable(s); T.mesh.frustumCulled = false; }
+    sc.add(T.mesh);
+    if (slojevi) for (const s of slojevi) RAZINA[s - 1].treba = true;
+  }
+  function makni(T) {
+    if (T.mesh) { T.mesh.parent.remove(T.mesh); T.mesh.geometry.dispose(); }
+    plocice.delete(T.kljuc);
+  }
+  const gradiZgrade = (buf, T) => (function* () { const geo = yield* zgradeUMrezu(buf, T.X, T.Y, T); gotovo(T, geo, matCrtez, korijen); })();
+  const gradiTlo = (razina) => (buf, T) => (function* () {
+    const strana = razina ? 8000 : 2000, geo = yield* tloUMrezu(buf, PL.x0 + T.X * strana, PL.y0 + T.Y * strana, razina ? .5 : .1, razina);
+    gotovo(T, geo, matTlo, scenaTla, [razina + 1]);
+  })();
+  const gradiOtiske = (buf, T) => (function* () { const geo = yield* otisciUMrezu(buf, PL.x0 + T.X * 8000, PL.y0 + T.Y * 8000); gotovo(T, geo, matTlo, scenaTla, [1, 2, 3]); })();
+  const brod = { x: 0, y: 0, h: 0 };             // the ship in map coordinates
+  function prati(dt) {
+    brod.x = S.pos.x; brod.y = -S.pos.z; brod.h = S.pos.y - ZG_SEA;
+    // buildings near the ship, nearest first
+    const X0 = Math.floor((brod.x - PL.x0) / 2000), Y0 = Math.floor((brod.y - PL.y0) / 2000), doseg = Math.ceil(R_ZGRADE / 2000) + 1, kandidati = [];
+    for (let Y = Y0 - doseg; Y <= Y0 + doseg; Y++) for (let X = X0 - doseg; X <= X0 + doseg; X++) {
+      const d = Math.hypot(clamp(brod.x, PL.x0 + X * 2000, PL.x0 + X * 2000 + 2000) - brod.x, clamp(brod.y, PL.y0 + Y * 2000, PL.y0 + Y * 2000 + 2000) - brod.y);
+      if (d < R_ZGRADE) kandidati.push([d, X, Y]);
+    }
+    kandidati.sort((a, b) => a[0] - b[0]);
+    for (const [d, X, Y] of kandidati) { trazi('b0', X, Y, gradiZgrade, d); trazi('o0', X, Y, gradiZgrade, d); }
+    // the pictures of the ground follow the ship; a picture is painted again once the ship has moved a tenth of its side
+    for (let k = 0; k < 2; k++) {
+      const R = RAZINA[k], korak = R.strana[0] / SLIKA * 64;
+      if (Math.abs(brod.x - R.cx) > R.pomak || Math.abs(brod.y - R.cy) > R.pomak) { R.cx = Math.round(brod.x / korak) * korak; R.cy = Math.round(brod.y / korak) * korak; R.treba = true; }
+      const strana = k ? 8000 : 2000, pola = R.strana[0] / 2 + R.pomak;
+      for (let Y = Math.floor((R.cy - pola - PL.y0) / strana); Y <= Math.floor((R.cy + pola - PL.y0) / strana); Y++)
+        for (let X = Math.floor((R.cx - pola - PL.x0) / strana); X <= Math.floor((R.cx + pola - PL.x0) / strana); X++)
+          trazi(k ? 'g1' : 'g0', X, Y, gradiTlo(k), 5000 + k * 5000 + Math.hypot(PL.x0 + (X + .5) * strana - brod.x, PL.y0 + (Y + .5) * strana - brod.y));
+    }
+    // build for a few milliseconds of every frame
+    const t0 = performance.now(), rok = spremno ? (lagano ? 5 : 7) : 30;
+    while (red.length && performance.now() - t0 < rok) { const p = red[0]; let r; try { r = p.gen.next(); } catch (e) { r = { done: true }; p.T.stanje = 3; console.warn(p.T.kljuc, e); } if (r.done) red.shift(); }
+    // drop what the ship has left behind
+    for (const T of plocice.values()) {
+      if (T.stanje < 2 || T.stalno) continue;
+      if (time - T.treba > (T.vrsta === 'g1' ? 40 : 8)) makni(T);
+    }
+    // paint the pictures that need it, one a frame; the near one waits a little while its tiles are still arriving
+    for (let k = 2; k >= 0; k--) {
+      const R = RAZINA[k];
+      if (!R.treba || (R.zadnje !== undefined && time - R.zadnje < (k === 0 ? .25 : 1.2) && (red.length || ucitava))) continue;
+      naslikaj(k); break;
+    }
+  }
+
+  // ---- the slab: terrain, its edge, the table it lies on ----
+  function slozi(teren) {
+    VAN = mrezaIz(teren.vanjski); UNU = mrezaIz(teren.unutarnji);
+    let lo = Infinity; for (const h of VAN.h) if (h < lo) lo = h;
+    DNO = Math.floor(lo - DEBLJINA); matCrtez.uniforms.uDno.value = DNO;
+    const uUnutarnjoj = (x, y, s) => x >= UNU.x0 - 1 && x + s <= UNU.x1 + 1 && y >= UNU.y0 - 1 && y + s <= UNU.y1 + 1;
+    for (const geo of komadiTerena(VAN, 40, uUnutarnjoj, 1)) korijen.add(new THREE.Mesh(geo, matTeren));
+    for (const geo of komadiTerena(UNU, 80, null, lagano ? 2 : 1)) korijen.add(new THREE.Mesh(geo, matTeren));
+    const Pm = new Mreza(1 << 12), rub = hex(TLO.rub), id = [9, 250];
+    const stranica = (tocke, nx, ny) => {
+      for (let i = 0; i < tocke.length - 1; i++) {
+        const p = tocke[i], q = tocke[i + 1];
+        const a = Pm.v(p[0], p[1], DNO, nx, ny, 0, rub, 0, 0, 0, 0, 13, 0, id), b = Pm.v(q[0], q[1], DNO, nx, ny, 0, rub, 0, 0, 0, 0, 13, 0, id);
+        const c = Pm.v(q[0], q[1], visinaMreze(VAN, q[0], q[1]), nx, ny, 0, rub, 0, 0, 0, 0, 13, 0, id), d = Pm.v(p[0], p[1], visinaMreze(VAN, p[0], p[1]), nx, ny, 0, rub, 0, 0, 0, 0, 13, 0, id);
+        Pm.quad(a, b, c, d);
       }
-      while (next < N) {
-        const g = gates[next]; _l.subVectors(S.pos, g.c); const beyond = _l.dot(g.n) > 0;
-        if (beyond && g.was === undefined) { pass(g, false); continue; }   // already past it when its turn came: flown around
-        if (beyond && g.was === false) { pass(g, Math.abs(_l.dot(g.side)) < GAP / 2 && Math.abs(_l.y) < H / 2); continue; }   // between the pylons and below their tips?
-        g.was = beyond; break;
+    };
+    const xs = Array.from({ length: VAN.nx }, (_, i) => VAN.x0 + i * VAN.korak), ys = Array.from({ length: VAN.ny }, (_, j) => VAN.y0 + j * VAN.korak);
+    stranica(xs.map(x => [x, PL.y0]), 0, -1); stranica(xs.map(x => [x, PL.y1]), 0, 1);
+    stranica(ys.map(y => [PL.x0, y]), -1, 0); stranica(ys.map(y => [PL.x1, y]), 1, 0);
+    const Sv = 700000;                                                   // the table of paper the slab lies on and casts its shadow on
+    kapa(Pm, [[-Sv, -Sv], [Sv, -Sv], [Sv, Sv], [-Sv, Sv]], [], DNO, hex(PAPIR), 14, [3, 3]);
+    const m = new THREE.Mesh(Pm.geometrija(true), matCrtez); m.frustumCulled = false; korijen.add(m);
+    // the bare slab under everything in the pictures of the ground, so that a place with nothing drawn on it has the slab's colour
+    const Gp = new Mreza(8), Sp = 300000; kapa(Gp, [[-Sp, -Sp], [Sp, -Sp], [Sp, Sp], [-Sp, Sp]], [], 0.1, hex(TLO.ploca), 10, idSloja.ploca);
+    const podloga = new THREE.Mesh(Gp.geometrija(false), matTlo); podloga.frustumCulled = false; podloga.layers.disableAll(); for (const sl of [1, 2, 3]) podloga.layers.enable(sl); scenaTla.add(podloga);
+  }
+  let mjesta = null;
+  async function pocni() {
+    pocelo = true;
+    try {
+      const [teren, pz, pt, po] = await Promise.all([ucitaj('teren'), ucitaj('popis-zgrade'), ucitajIliNista('popis-tlo'), ucitajIliNista('popis-osm-zgrade')]);
+      for (const p of [pz, pt, po]) if (p) for (const k in popis) if (p[k]) for (const ime of p[k]) popis[k].add(ime);
+      slozi(teren);
+      spremno = true;
+      // the far picture: the whole slab once, and again whenever something more of it has arrived
+      ucitajIliNista('g2').then(buf => { if (!buf) return; const T = { kljuc: 'g2', stanje: 1, stalno: true };
+        red.push({ T, prioritet: -1, gen: (function* () { const geo = yield* tloUMrezu(buf, PL.x0, PL.y0, 4, 2); gotovo(T, geo, matTlo, scenaTla, [3]); })() }); red.sort((a, b) => a.prioritet - b.prioritet); });
+      for (const vrsta of ['f1', 'of1']) for (const ime of popis[vrsta]) {
+        const [X, Y] = ime.split('_').map(Number), T = { kljuc: vrsta + '/' + ime, vrsta, X, Y, stanje: 0, stalno: true, mesh: null };
+        plocice.set(T.kljuc, T);
+        ucitaj(T.kljuc).then(buf => { T.stanje = 1; red.push({ T, gen: gradiOtiske(buf, T), prioritet: 20000 + Math.hypot(PL.x0 + (X + .5) * 8000 - brod.x, PL.y0 + (Y + .5) * 8000 - brod.y) }); red.sort((a, b) => a.prioritet - b.prioritet); }, () => { T.stanje = 3; });
+      }
+      ucitajIliNista('mjesta').then(m => { mjesta = m; });
+    } catch (e) { greska = 'Ne mogu učitati crtež Zagreba (' + e.message + ')'; toast(greska, 'bad', 8); }
+  }
+
+  // ---- what is under the ship ----
+  function krov(x, y) {                          // top of the buildings in the cell of (x, y), or 0
+    const T = plocice.get('b0/' + Math.floor((x - PL.x0) / 2000) + '_' + Math.floor((y - PL.y0) / 2000));
+    if (!T || !T.krovovi) return 0;
+    const ci = Math.floor((x - PL.x0 - T.X * 2000) / RASTER), cj = Math.floor((y - PL.y0 - T.Y * 2000) / RASTER);
+    return ci >= 0 && cj >= 0 && ci < RN && cj < RN ? T.krovovi[cj * RN + ci] : 0;
+  }
+  const povrh = (x, y) => Math.max(visina(x, y), krov(x, y));   // the highest thing at (x, y), metres above the sea
+  const _gore = new V3(), _dodir = new V3();
+  let nadTlom = 0, najblize = 0, trokutaGrada = 0;
+  const kutak = new Map();                       // names of places by 4 km cell, for "over ..."
+  function iznad() {
+    if (!mjesta) return '';
+    if (!kutak.size) for (const m of mjesta.mjesta) { const k = Math.floor(m[1] / 4000) + '_' + Math.floor(m[2] / 4000); if (!kutak.has(k)) kutak.set(k, []); kutak.get(k).push(m); }
+    let naj = null, nd = 1e9;
+    const cx = Math.floor(brod.x / 4000), cy = Math.floor(brod.y / 4000);
+    for (let j = cy - 1; j <= cy + 1; j++) for (let i = cx - 1; i <= cx + 1; i++) for (const m of kutak.get(i + '_' + j) || []) {
+      const d = Math.hypot(m[1] - brod.x, m[2] - brod.y) * (m[3] === 2 ? 1.6 : m[3] === 0 ? .8 : 1);   // a neighbourhood has to be nearer than a village to win
+      if (d < nd) { nd = d; naj = m; }
+    }
+    return naj ? naj[0].toUpperCase() : '';
+  }
+
+  return {
+    // every physics step: the hull against the ground and the roofs
+    check() {
+      if (level !== 3 || !spremno || S.dead) return;
+      if (S.pos.y - ZG_SEA - SHIP_BR > 1300) return;                    // above the highest peak with room to spare
+      for (const [hx, hy, hz, hr] of HULL) {
+        _c.set(hx, hy, hz).applyQuaternion(S.quat).add(S.pos);
+        const x = _c.x, y = -_c.z, tlo = povrh(x, y), pen = tlo + hr - (_c.y - ZG_SEA);
+        if (pen <= 0) continue;
+        // the ground pushes back along its own slope, a roof straight up
+        if (krov(x, y) > visina(x, y)) _gore.set(0, 1, 0);
+        else _gore.set(visina(x - 20, y) - visina(x + 20, y), 40, visina(x, y + 20) - visina(x, y - 20)).normalize();
+        _dodir.copy(_c).addScaledVector(_gore, -hr);
+        resolve(_dodir, _gore, Math.min(pen, 60) * _gore.y);
+        if (S.dead) return;
       }
     },
-    // once per frame: the clock, and pylons folding down or standing back up
-    update(dt) {
-      if (level !== 3) return;
-      if (running && !S.dead) clock += dt;
-      pylons.forEach((p, i) => {
-        const to = p.down ? .08 : 1; if (p.tall === to) return;
-        p.tall += (to - p.tall) * Math.min(1, dt * 9); if (Math.abs(to - p.tall) < .004) p.tall = to; place(i);
-      });
+    update(dt) { },
+    // how far the physics may step before anything could be touched
+    gap(point) {
+      if (level !== 3 || !spremno) return Infinity;
+      return (point.y - ZG_SEA - povrh(point.x, -point.z) - 110) * .6;
     },
-    gap(point) { let near = Infinity; if (level === 3) for (const p of pylons) near = Math.min(near, Math.hypot(point.x - p.base.x, point.z - p.base.z) - R_BASE); return near; },
-    // green marker on the next gate
-    mark() {
-      if (level !== 3 || done || S.dead) { goal.el.hidden = true; return; }
-      const g = gates[next]; projectMarker(goal, g.c, true); goal.label.textContent = `VRATA ${next + 1}/${N} · ${distanceText(S.pos.distanceTo(g.c))}`;
-    },
-    // back to the start: every pylon standing, the clock at zero; the record stays
+    mark() { },
     reset() {
-      next = 0; clock = penalty = 0; running = done = false; group.visible = level === 3;
-      for (const g of gates) { g.state = 0; g.was = undefined; }
-      pylons.forEach((p, i) => { p.down = false; p.tall = 1; place(i); }); paint();
+      const tu = level === 3;
+      svjetlo.visible = tu; dustPts.visible = dustLines.visible = !tu;
+      izvori.hidden = !tu;
+      if (tu && !pocelo) { toast('UČITAVAM ZAGREB…', '', 30); pocni(); }
     },
-    score: () => done ? 'CILJ ' + timeText(clock + penalty) : timeText(clock) + (penalty ? ' +' + penalty + ' s' : ''),   // short enough for one line of the readout
+    label: () => mjesta ? 'IZNAD' : 'VISINA',
+    score: () => !spremno ? (greska ? 'GREŠKA' : 'UČITAVAM') : (mjesta && iznad()) || Math.round(nadTlom) + ' m',
+    // readout of the nearest thing, in place of the dock and the rings
+    clearance() {
+      if (!spremno) { $('nearest').textContent = '—'; $('proximity').textContent = ''; return; }
+      let naj = Infinity;
+      for (const [hx, hy, hz, hr] of HULL) { _c.set(hx, hy, hz).applyQuaternion(S.quat).add(S.pos); const g = _c.y - ZG_SEA - hr - povrh(_c.x, -_c.z); if (g < naj) naj = g; }
+      nadTlom = S.pos.y - ZG_SEA - visina(S.pos.x, -S.pos.z); najblize = Math.max(0, naj);
+      $('nearest').textContent = 'tlo · ' + distanceText(najblize);
+      const pada = -S.vel.y;
+      $('proximity').textContent = !S.dead && pada > 4 && najblize / pada < 14 ? 'BLIZINA · tlo · ' + Math.round(najblize / pada) + ' s' : '';
+    },
+    // one frame of the level; false while the drawing is still loading (space is drawn instead)
+    draw(dt) {
+      if (!spremno) return false;
+      velicina(); prati(dt);
+      uVrijeme.value = time;
+      kamera.fov = camera.fov; kamera.aspect = camera.aspect; kamera.updateProjectionMatrix();
+      kamera.position.copy(camera.position); kamera.quaternion.copy(camera.quaternion); kamera.updateMatrixWorld();
+      _q.copy(S.quat).invert(); uBrodR.value.setFromMatrix4(_m4.makeRotationFromQuaternion(_q)); uBrodP.value.set(S.pos.x, S.pos.y - ZG_SEA, S.pos.z); uBrod.value = S.dead ? .5 : 1;
+      const U = matPapir.uniforms;
+      U.uFokus.value = rtH / 2 / Math.tan(rad(kamera.fov) / 2); U.uBlizu.value = BLIZU; U.uDaleko.value = DALEKO; U.uLog.value = 2 / (Math.log(BROD_DALEKO + 1) / Math.LN2);
+      U.uProjInv.value.copy(kamera.projectionMatrixInverse); U.uKamera.value.copy(kamera.matrixWorld);
+      renderer.setRenderTarget(rt); renderer.setClearColor(0x808000, 0); renderer.clear(); renderer.render(scena, kamera);
+      trokutaGrada = renderer.info.render.triangles;
+      renderer.setRenderTarget(null); renderer.clear(); renderer.render(scenaPapir, kameraPapir);
+      const daleko = camera.far; camera.far = BROD_DALEKO; camera.updateProjectionMatrix();       // only the ship: everything else of the game is far beyond this
+      renderer.render(scene, camera);
+      camera.far = daleko; camera.updateProjectionMatrix();
+      renderer.setClearColor(0x000000, 1);
+      return true;
+    },
+    // tests: put the ship at a place on the map (metres east and north of the main square, height above the sea, heading in degrees from north)
+    idi(x, y, h, kurs = 0) { S.pos.set(x, ZG_SEA + h, -y); S.vel.set(0, 0, 0); S.w.set(0, 0, 0); S.quat.setFromAxisAngle(_gore.set(0, 1, 0), -rad(kurs)); cam.frame.copy(S.quat); },
+    stanje: () => ({ spremno, greska, plocica: plocice.size, uRedu: red.length, ucitava, nadTlom, trokuta: trokutaGrada,
+                     zgrada: [...plocice.values()].filter(T => T.vrsta === 'b0' && T.stanje === 2).length }),
   };
 })();
 function setLevel(n) {
   level = n; reset();
   for (const b of document.querySelectorAll('#lvl button')) b.classList.toggle('on', +b.dataset.level === level);
   toast(['LVL 1 · dok, vez i staza', 'LVL 2 · provuci se kroz četiri tjesnaca, izbjegni pet stijena i dođi do cilja',
-    'LVL 3 · utrka kroz 12 vrata: između stupova i ispod vrhova, sat kreće na prvim vratima'][level - 1], '', 5);
+    'LVL 3 · let iznad nacrtanog Zagreba: cijeli grad u mjerilu 1:1, od Save do Sljemena'][level - 1], '', 5);
 }
 for (const b of document.querySelectorAll('#lvl button')) {
   b.classList.toggle('on', +b.dataset.level === level);
@@ -1752,6 +2595,7 @@ function surfaceGap(obstacle, point) {
   return ringNearest(ringLocal,ring.R,toward).sub(ringLocal).applyQuaternion(ring.quat).length()-ring.tube;
 }
 function updateClearance() {
+  if (level === 3) { zagreb.clearance(); return; }   // over Zagreb the nearest thing is the ground
   let best = Infinity, closing = 0, name = '';
   spinWorld.copy(S.w).applyQuaternion(S.quat);
   for (const group of hullGroups.values()) group.world.copy(group.local).applyQuaternion(S.quat).add(S.pos);
@@ -1782,7 +2626,7 @@ function updateHUD(dt) {
     projectMarker(brakeMark,hudPoint.copy(S.vel).setLength(-1e5).add(camera.position),false);
   } else velocityMark.el.hidden = brakeMark.el.hidden = true;
   RINGS.forEach((r,i)=>{ if (level === 1) projectMarker(ringMarks[i],r.pos,true); else ringMarks[i].el.hidden = true; });   // level 2 has its own markers
-  arena.mark(); race.mark();
+  arena.mark(); zagreb.mark();
   if (level === 1 && berthDistance < 2800 && !berth.complete && !S.dead) projectMarker(dockMark,berth.pos,true);
   else dockMark.el.hidden = true;
   for (const {key,codes} of hudKeys) key.classList.toggle('on',down(...codes));
@@ -1797,7 +2641,7 @@ function updateHUD(dt) {
   if (level === 2) {
     $('courseReading').hidden = false; $('courseLabel').textContent = 'HODNIK'; $('courseCount').textContent = arena.score();
   } else if (level === 3) {
-    $('courseReading').hidden = false; $('courseLabel').textContent = 'UTRKA'; $('courseCount').textContent = race.score();
+    $('courseReading').hidden = false; $('courseLabel').textContent = zagreb.label(); $('courseCount').textContent = zagreb.score();
   } else {
     const course = track.score(); $('courseReading').hidden = !course.started; $('courseLabel').textContent = 'STAZA';
     $('courseCount').textContent = course.clean + ' čisto · ' + course.touched + ' dodir';
@@ -1828,7 +2672,7 @@ const CONTROLS = [
   [['F'], 'poravnaj: potisnicima zaustavi brod i vrati ga u početni položaj'],
   [['4', '5'], 'arkadnost manje · više: jači potisnici pa i motori, brod se lakše okreće i zaustavlja'],
   [['6', '7'], 'kočenje: za koliko sekundi auto stop zaustavi brod (10 do 0,5 s); na početku klizača samo potisnicima'],
-  [['L'], 'razina: LVL 1 dok i staza · LVL 2 hodnik sa stijenama · LVL 3 utrka između stupova (ili gumbi gore lijevo)'],
+  [['L'], 'razina: LVL 1 dok i staza · LVL 2 hodnik sa stijenama · LVL 3 let iznad Zagreba (ili gumbi gore lijevo)'],
   [['C'], 'kamera: iza broda · ukoso · fiksna · most'],
   [['R'], 'nova igra'],
   [['H', 'M', 'I'], 'pomoć · zvuk · obrni os nagiba'],
@@ -1845,7 +2689,7 @@ const CONTROLS_TOUCH = [
   [['PORAVNAJ'], 'zaustavi brod i vrati ga u početni položaj'],
   [['ARKADNOST'], 'klizač: jači potisnici pa i motori, brod se lakše okreće i zaustavlja'],
   [['KOČENJE'], 'klizač: za koliko sekundi auto stop zaustavi brod (10 do 0,5 s); na početku samo potisnicima'],
-  [['LVL 1', 'LVL 2', 'LVL 3'], 'razina: dok i staza · hodnik sa stijenama · utrka između stupova'],
+  [['LVL 1', 'LVL 2', 'LVL 3'], 'razina: dok i staza · hodnik sa stijenama · let iznad Zagreba'],
   [['Kamera', 'Novi let'], 'otvori Postavke za promjenu pogleda ili novi let'],
   [['prst'], 'povuci po slobodnom dijelu za pogled; dva prsta za udaljenost'],
 ];
@@ -1948,11 +2792,12 @@ function frame(now) {
   ship.root.position.copy(S.pos); ship.root.quaternion.copy(S.quat);
   updateWorld(dt); updateThrusters(dt); updateCamera(dt); updateDust();
   sunLight.position.copy(S.pos).addScaledVector(SUN, 2600); sunLight.target.position.copy(S.pos); sunLight.target.updateMatrixWorld();
-  renderer.clear(); renderer.render(skyScene, skyCam); renderer.clearDepth(); renderer.render(scene, camera);
+  if (!(level === 3 && zagreb.draw(dt))) { renderer.clear(); renderer.render(skyScene, skyCam); renderer.clearDepth(); renderer.render(scene, camera); }
   if (started) { updateFlightEvents(dt); updateHUD(dt); }
   updateAudio();
 }
 requestAnimationFrame(frame);
+window.__zg = zagreb;   // for tests
 </script>
 </body>
 </html>
