@@ -2568,6 +2568,15 @@ const zagreb = (() => {
     return naj ? naj[0].toUpperCase() : '';
   }
 
+  // ---- the tour: landmarks to fly over, one after another. Places are from OpenStreetMap, in metres east and north of the main square. ----
+  const OBILAZAK = [['MSU', 338, -3793], ['MOST SLOBODE', 164, -2636], ['NSK', 1, -1822], ['GLAVNI KOLODVOR', 56, -1121], ['HNK', -579, -407],
+    ['TRG BANA JELAČIĆA', -8, -2], ['KATEDRALA', 168, 153], ['CRKVA SV. MARKA', -313, 364], ['MEDVEDGRAD', -2853, 6230], ['SLJEME', -2337, 9532],
+    ['STADION MAKSIMIR', 3135, 630], ['DŽAMIJA', 2637, -2418], ['ZRAČNA LUKA', 6806, -8017], ['MAMUTICA', 1318, -4638], ['BUNDEK', 1032, -3126],
+    ['ARENA ZAGREB', -2630, -4622], ['JARUN', -4461, -3660], ['VJESNIK', -1393, -2141], ['ZAGREPČANKA', -1168, -1630], ['CIBONIN TORANJ', -1084, -1100]];
+  const cilj = makeMarker('dock', ''), tockaCilja = new V3();
+  const vrijeme = t => { const d = Math.floor(t * 10); return Math.floor(d / 600) + ':' + String(Math.floor(d / 10) % 60).padStart(2, '0') + ',' + d % 10; };
+  let iduci = 0, sat = 0, tece = false, obisao = false, rekord = 0;
+
   return {
     // every physics step: the hull against the ground and the roofs
     check() {
@@ -2585,15 +2594,33 @@ const zagreb = (() => {
         if (S.dead) return;
       }
     },
-    update(dt) { },
+    // once per frame: has the ship come over the next landmark of the tour? The clock runs from the first to the last.
+    update(dt) {
+      if (level < 3 || !spremno || obisao) return;
+      if (tece) sat += dt;
+      const z = OBILAZAK[iduci], N = OBILAZAK.length;
+      if (Math.hypot(z[1] - S.pos.x, z[2] + S.pos.z) > 500 || S.pos.y - ZG_SEA - visina(z[1], z[2]) > 2000) return;
+      if (iduci === 0) { tece = true; sat = 0; }
+      if (++iduci < N) { toast(`${z[0]} · ${iduci}/${N}`, 'ok', 2.2); return; }
+      obisao = true; tece = false;
+      const prije = rekord; if (!prije || sat < prije) rekord = sat;
+      toast(`OBILAZAK GOTOV · ${vrijeme(sat)}${!prije ? '' : sat < prije ? ' · novi rekord' : ' · rekord ' + vrijeme(prije)}`, 'ok', 9, true);
+    },
     // how far the physics may step before anything could be touched
     gap(point) {
       if (level < 3 || !spremno) return Infinity;
       return (point.y - ZG_SEA - povrh(point.x, -point.z) - 110) * .6;
     },
-    mark() { },
+    // green marker on the next landmark
+    mark() {
+      if (level < 3 || !spremno || obisao) { cilj.el.hidden = true; return; }
+      const z = OBILAZAK[iduci]; tockaCilja.set(z[1], ZG_SEA + povrh(z[1], z[2]) + 60, -z[2]);
+      projectMarker(cilj, tockaCilja, true);
+      cilj.label.textContent = `${z[0]} ${iduci + 1}/${OBILAZAK.length} · ${distanceText(Math.hypot(z[1] - S.pos.x, z[2] + S.pos.z))}`;
+    },
     reset() {
       const tu = level >= 3;
+      iduci = 0; sat = 0; tece = obisao = false;   // the tour starts again; the record stays
       // thruster plumes are light added to the dark of space; on paper they are washes of colour
       for (const k in ship.th) for (const pl of ship.th[k].plumes) {
         const m = pl.mesh.material, boja = m.userData.boja ??= m.uniforms.uColor.value.getHex();
@@ -2651,8 +2678,8 @@ function setLevel(n) {
   level = n; reset();
   for (const b of document.querySelectorAll('#lvl button')) b.classList.toggle('on', +b.dataset.level === level);
   toast(['LVL 1 · dok, vez i staza', 'LVL 2 · provuci se kroz četiri tjesnaca, izbjegni pet stijena i dođi do cilja',
-    'LVL 3 · let iznad nacrtanog Zagreba: cijeli grad u mjerilu 1:1, od Save do Sljemena',
-    'LVL 4 · isti let iznad Zagreba, a i brod je nacrtan'][level - 1], '', 5);
+    'LVL 3 · let iznad nacrtanog Zagreba u mjerilu 1:1 · zelena oznaka vodi obilazak',
+    'LVL 4 · isti let i obilazak, a i brod je nacrtan'][level - 1], '', 5);
 }
 for (const b of document.querySelectorAll('#lvl button')) {
   b.classList.toggle('on', +b.dataset.level === level);
