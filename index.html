@@ -1276,7 +1276,9 @@ function resolve(contact, n, pen) {
   S.vel.addScaledVector(n, j); S.w.addScaledVector(_t, j);
   const s = -vn; if (s < 1.5) return;
   assist.speed = 0;   // after a real hit the assist brakes instead of driving back into the obstacle
-  S.hull = Math.max(0, S.hull - s * .32); cam.trauma = Math.min(1, cam.trauma + s / 80); thud(Math.min(1, s / 100));
+  cam.trauma = Math.min(1, cam.trauma + s / 80); thud(Math.min(1, s / 100));
+  if (level >= 3) { toast(`DODIR · ${s.toFixed(0)} m/s`, '', 1.6); return; }   // over Zagreb the ship may be set down anywhere: a touch shakes it and does no damage
+  S.hull = Math.max(0, S.hull - s * .32);
   if (S.hull <= 0 && !S.dead) {
     S.dead = true; ap.on = false; for (const m of ship.lit) { m.userData.e0 ??= m.emissiveIntensity; m.emissiveIntensity = 0; }
     toast(touchMode ? 'BROD UNIŠTEN' : 'BROD UNIŠTEN · R za novi početak', 'bad', 1e9, true);
