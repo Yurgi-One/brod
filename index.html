@@ -235,7 +235,7 @@ body.touch #help{z-index:3;overflow:auto;align-items:flex-start}body.touch #help
     <div><kbd>M</kbd> ZVUK <b id="soundMode"></b></div>
     <div><kbd>H</kbd> POMOĆ</div>
   </div>
-  <div class="lvl" id="lvl"><button data-level="1">LVL 1</button><button data-level="2">LVL 2</button><button data-level="3">LVL 3</button></div>
+  <div class="lvl" id="lvl"><button data-level="1">LVL 1</button><button data-level="2">LVL 2</button><button data-level="3">LVL 3</button><button data-level="4">LVL 4</button></div>
   <div id="markers"></div><div id="proximity"></div>
   <div class="tele">
     <small>BRZINA</small><div class="speed"><span id="speed">0,0</span><small id="speedUnit">m/s</small></div>
@@ -1017,7 +1017,7 @@ const VIEWS = [
 function setView(i) {
   const v = VIEWS[cam.view = i]; cam.mode = v.mode; cam.lookAz = cam.lookEl = 0;
   if (v.mode === 0) {   // over Zagreb the camera sits nearer and a little higher, so the ship is seen against the roofs
-    const blize = level === 3;
+    const blize = level >= 3;
     cam.az = v.az; cam.el = v.el + (blize ? rad(5) : 0); cam.dist = Math.max(650, (touchMode ? v.touchDist : v.dist) * (blize ? .7 : 1)); cam.frame.copy(S.quat);
   }
 }
@@ -1029,7 +1029,7 @@ function reset() {
   berth.complete = false;
   track.reset(); assist.speed = 0;
   arena.reset(); if (level === 2) S.pos.copy(LEVEL2_START);
-  zagreb.reset(); if (level === 3) S.pos.copy(LEVEL3_START);
+  zagreb.reset(); if (level >= 3) S.pos.copy(LEVEL3_START);
   for (const m of ship.lit) m.emissiveIntensity = m.userData.e0 ?? (m.userData.e0 = m.emissiveIntensity);
   toast('NOVA IGRA', '', 1.6);
 }
@@ -1059,7 +1059,7 @@ const ACT = {
   help() { $('help').classList.toggle('gone'); },
   mute() { muted = !muted; if (snd) snd.master.gain.value = muted ? 0 : .5; toast(muted ? 'ZVUK ISKLJUČEN' : 'ZVUK UKLJUČEN', '', 1.4); },
   invert() { invertPitch = !invertPitch; toast(invertPitch ? 'NAGIB OBRNUT · ↑ diže nos' : 'NAGIB · ↑ spušta nos', '', 1.8); },
-  stage() { setLevel(level % 3 + 1); },
+  stage() { setLevel(level % 4 + 1); },
   mode() { setMode(!touchMode); toast(touchMode ? 'UPRAVLJANJE · DODIR' : 'UPRAVLJANJE · TIPKOVNICA', '', 1.6); },
 };
 const KEYMAP = { KeyR: 'reset', KeyF: 'level', Digit1: 'autostop', Digit2: 'stab', Digit3: 'assist', Numpad1: 'autostop', Numpad2: 'stab', Numpad3: 'assist', Digit4: 'arcadeDown', Digit5: 'arcadeUp', Numpad4: 'arcadeDown', Numpad5: 'arcadeUp', Digit6: 'stopDown', Digit7: 'stopUp', Numpad6: 'stopDown', Numpad7: 'stopUp', KeyC: 'cam', KeyH: 'help', KeyM: 'mute', KeyI: 'invert', KeyK: 'mode', KeyL: 'stage' };
@@ -2234,6 +2234,40 @@ const zagreb = (() => {
   const BLIZU = 20, DALEKO = 170000, BROD_DALEKO = 60000;
   const kamera = new THREE.PerspectiveCamera(52, 1, BLIZU, DALEKO);
   const svjetlo = new THREE.HemisphereLight(0xe9f0f5, 0xd9c9a8, 1.5); svjetlo.visible = false; scene.add(svjetlo);   // daylight on the hull, in place of the dark of space
+  // ---- level 4: the ship itself is drawn. The same mesh, painted by the rules of the drawing: the livery as a thin wash,
+  //      three tones by the side a surface faces, and ink from the same pass that outlines the buildings. ----
+  const trupBroda = ship.root.children[0], uMrtav = { value: 0 };
+  const matBroda = (boja, id, map, svijetli) => new THREE.ShaderMaterial({
+    uniforms: { tMap: { value: map || null }, uIma: { value: map ? 1 : 0 }, uBoja: { value: new THREE.Vector3(...hex(boja).map(v => v / 255)) },
+                uId: { value: new THREE.Vector2(id[0] / 255, id[1] / 255) }, uSvijetli: { value: svijetli ? 1 : 0 }, uMrtav },
+    vertexShader: `
+      varying vec2 vUv; varying vec3 vNw; varying vec3 vNv; varying vec3 vL;
+      void main(){ vUv = uv; vNw = mat3(modelMatrix) * normal; vNv = normalMatrix * normal; vL = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: `
+      precision highp float;
+      layout(location = 1) out highp vec4 gOzn;
+      uniform sampler2D tMap; uniform float uIma; uniform vec3 uBoja; uniform vec2 uId; uniform float uSvijetli; uniform float uMrtav;
+      varying vec2 vUv; varying vec3 vNw; varying vec3 vNv; varying vec3 vL;
+      ${SUM}
+      void main(){
+        vec3 n = normalize(vNw), c = uBoja;
+        if (uIma > 0.5) {                                              // the livery, thinned towards the paper: its shapes and lettering stay, the speckle of single plates is washed out
+          vec3 ostro = pow(texture2D(tMap, vUv).rgb, vec3(0.4545)), meko = pow(texture2D(tMap, vUv, 3.5).rgb, vec3(0.4545));
+          c = mix(vec3(0.965, 0.955, 0.925), mix(meko, ostro, smoothstep(0.10, 0.24, distance(ostro, meko))) * 1.16, 0.88);
+        }
+        float t = dot(n, SVJETLO);
+        float ton = mix(mix(0.68, 0.84, smoothstep(-0.42, -0.30, t)), 1.0, smoothstep(0.10, 0.24, t));   // three tones, as on the walls
+        ton = mix(ton, 1.0, uSvijetli * 0.6);
+        c = mix(c, vec3(dot(c, vec3(0.33))) * 0.8, uMrtav * uSvijetli);                                  // a dead ship's lights are grey
+        c *= ton * (0.94 + 0.08 * (sum(vL.xz / 31.0) * 0.6 + sum(vL.xz / 8.0) * 0.4));
+        gl_FragColor = vec4(c, 1.0);
+        gOzn = vec4(normalize(vNv).xy * 0.5 + 0.5, uId);
+      }`,
+  });
+  const crtezBroda = new THREE.Mesh(trupBroda.geometry, [
+    matBroda('#d9dcd8', [40, 200], trupBroda.material[0].map, false), matBroda('#5b6873', [90, 212], null, false),
+    matBroda('#dc5a3f', [130, 224], null, true), matBroda('#8cc4ea', [170, 236], null, true), matBroda('#f2975a', [210, 248], null, true)]);
+  crtezBroda.frustumCulled = false; crtezBroda.visible = false; scena.add(crtezBroda);
   const lagano = coarse;                                                 // a phone draws less: sparser terrain, buildings nearer only, smaller pictures
   let rt = null, rtW = 0, rtH = 0;
   // the sources have to be named wherever the drawing is shown
@@ -2487,7 +2521,7 @@ const zagreb = (() => {
       const [teren, pz, pt, po] = await Promise.all([ucitaj('teren'), ucitaj('popis-zgrade'), ucitajIliNista('popis-tlo'), ucitajIliNista('popis-osm-zgrade')]);
       for (const p of [pz, pt, po]) if (p) for (const k in popis) if (p[k]) for (const ime of p[k]) popis[k].add(ime);
       slozi(teren);
-      spremno = true; document.body.classList.toggle('dan', level === 3);
+      spremno = true; document.body.classList.toggle('dan', level >= 3);
       // the far picture: the whole slab once, and again whenever something more of it has arrived
       ucitajIliNista('g2').then(buf => { if (!buf) return; const T = { kljuc: 'g2', stanje: 1, stalno: true };
         red.push({ T, prioritet: -1, gen: (function* () { const geo = yield* tloUMrezu(buf, PL.x0, PL.y0, 4, 2); gotovo(T, geo, matTlo, scenaTla, [3]); })() }); red.sort((a, b) => a.prioritet - b.prioritet); });
@@ -2535,7 +2569,7 @@ const zagreb = (() => {
   return {
     // every physics step: the hull against the ground and the roofs
     check() {
-      if (level !== 3 || !spremno || S.dead) return;
+      if (level < 3 || !spremno || S.dead) return;
       if (S.pos.y - ZG_SEA - SHIP_BR > 1300) return;                    // above the highest peak with room to spare
       for (const [hx, hy, hz, hr] of HULL) {
         _c.set(hx, hy, hz).applyQuaternion(S.quat).add(S.pos);
@@ -2552,12 +2586,17 @@ const zagreb = (() => {
     update(dt) { },
     // how far the physics may step before anything could be touched
     gap(point) {
-      if (level !== 3 || !spremno) return Infinity;
+      if (level < 3 || !spremno) return Infinity;
       return (point.y - ZG_SEA - povrh(point.x, -point.z) - 110) * .6;
     },
     mark() { },
     reset() {
-      const tu = level === 3;
+      const tu = level >= 3;
+      // thruster plumes are light added to the dark of space; on paper they are washes of colour
+      for (const k in ship.th) for (const pl of ship.th[k].plumes) {
+        const m = pl.mesh.material, boja = m.userData.boja ??= m.uniforms.uColor.value.getHex();
+        m.blending = tu ? THREE.NormalBlending : THREE.AdditiveBlending; m.uniforms.uColor.value.set(!tu ? boja : k === 'main' ? 0xe8622c : 0x4f9fd6);
+      }
       svjetlo.visible = tu; dustPts.visible = dustLines.visible = !tu;
       izvori.hidden = !tu; document.body.classList.toggle('dan', tu && spremno);
       if (tu && !pocelo) { toast('UČITAVAM ZAGREB…', '', 30); pocni(); }
@@ -2582,17 +2621,19 @@ const zagreb = (() => {
       if (sporo > 3 && kvaliteta < 2) { kvaliteta++; sporo = 0; msSlike = 16; tocaka *= .55; R_ZGRADE *= .75; }
       velicina(); prati(dt);
       uVrijeme.value = time;
-      kamera.fov = camera.fov; kamera.aspect = camera.aspect; kamera.updateProjectionMatrix();
+      const nacrtan = level === 4, blizu = nacrtan && cam.mode === 2 ? 2 : BLIZU;   // from the bridge the drawn hull is right under the camera
+      crtezBroda.visible = nacrtan; if (nacrtan) { crtezBroda.position.copy(S.pos); crtezBroda.quaternion.copy(S.quat); uMrtav.value = S.dead ? 1 : 0; }
+      kamera.near = blizu; kamera.fov = camera.fov; kamera.aspect = camera.aspect; kamera.updateProjectionMatrix();
       kamera.position.copy(camera.position); kamera.quaternion.copy(camera.quaternion); kamera.updateMatrixWorld();
       _q.copy(S.quat).invert(); uBrodR.value.setFromMatrix4(_m4.makeRotationFromQuaternion(_q)); uBrodP.value.set(S.pos.x, S.pos.y - ZG_SEA, S.pos.z); uBrod.value = S.dead ? .5 : 1;
       const U = matPapir.uniforms;
-      U.uFokus.value = rtH / 2 / Math.tan(rad(kamera.fov) / 2); U.uBlizu.value = BLIZU; U.uDaleko.value = DALEKO; U.uLog.value = 2 / (Math.log(BROD_DALEKO + 1) / Math.LN2);
+      U.uFokus.value = rtH / 2 / Math.tan(rad(kamera.fov) / 2); U.uBlizu.value = blizu; U.uDaleko.value = DALEKO; U.uLog.value = 2 / (Math.log(BROD_DALEKO + 1) / Math.LN2);
       U.uProjInv.value.copy(kamera.projectionMatrixInverse); U.uKamera.value.copy(kamera.matrixWorld);
       renderer.setRenderTarget(rt); renderer.setClearColor(0x808000, 0); renderer.clear(); renderer.render(scena, kamera);
       trokutaGrada = renderer.info.render.triangles;
       renderer.setRenderTarget(null); renderer.clear(); renderer.render(scenaPapir, kameraPapir);
       const daleko = camera.far; camera.far = BROD_DALEKO; camera.updateProjectionMatrix();       // only the ship: everything else of the game is far beyond this
-      renderer.render(scene, camera);
+      trupBroda.visible = !nacrtan; renderer.render(scene, camera); trupBroda.visible = true;   // in level 4 only the plumes and lamps are left for this pass
       camera.far = daleko; camera.updateProjectionMatrix();
       renderer.setClearColor(0x000000, 1);
       return true;
@@ -2608,7 +2649,8 @@ function setLevel(n) {
   level = n; reset();
   for (const b of document.querySelectorAll('#lvl button')) b.classList.toggle('on', +b.dataset.level === level);
   toast(['LVL 1 · dok, vez i staza', 'LVL 2 · provuci se kroz četiri tjesnaca, izbjegni pet stijena i dođi do cilja',
-    'LVL 3 · let iznad nacrtanog Zagreba: cijeli grad u mjerilu 1:1, od Save do Sljemena'][level - 1], '', 5);
+    'LVL 3 · let iznad nacrtanog Zagreba: cijeli grad u mjerilu 1:1, od Save do Sljemena',
+    'LVL 4 · isti let iznad Zagreba, a i brod je nacrtan'][level - 1], '', 5);
 }
 for (const b of document.querySelectorAll('#lvl button')) {
   b.classList.toggle('on', +b.dataset.level === level);
@@ -2623,7 +2665,7 @@ function surfaceGap(obstacle, point) {
   return ringNearest(ringLocal,ring.R,toward).sub(ringLocal).applyQuaternion(ring.quat).length()-ring.tube;
 }
 function updateClearance() {
-  if (level === 3) { zagreb.clearance(); return; }   // over Zagreb the nearest thing is the ground
+  if (level >= 3) { zagreb.clearance(); return; }   // over Zagreb the nearest thing is the ground
   let best = Infinity, closing = 0, name = '';
   spinWorld.copy(S.w).applyQuaternion(S.quat);
   for (const group of hullGroups.values()) group.world.copy(group.local).applyQuaternion(S.quat).add(S.pos);
@@ -2668,7 +2710,7 @@ function updateHUD(dt) {
   $('camMode').textContent = VIEWS[cam.view].name;
   if (level === 2) {
     $('courseReading').hidden = false; $('courseLabel').textContent = 'HODNIK'; $('courseCount').textContent = arena.score();
-  } else if (level === 3) {
+  } else if (level >= 3) {
     $('courseReading').hidden = false; $('courseLabel').textContent = zagreb.label(); $('courseCount').textContent = zagreb.score();
   } else {
     const course = track.score(); $('courseReading').hidden = !course.started; $('courseLabel').textContent = 'STAZA';
@@ -2700,7 +2742,7 @@ const CONTROLS = [
   [['F'], 'poravnaj: potisnicima zaustavi brod i vrati ga u početni položaj'],
   [['4', '5'], 'arkadnost manje · više: jači potisnici pa i motori, brod se lakše okreće i zaustavlja'],
   [['6', '7'], 'kočenje: za koliko sekundi auto stop zaustavi brod (10 do 0,5 s); na početku klizača samo potisnicima'],
-  [['L'], 'razina: LVL 1 dok i staza · LVL 2 hodnik sa stijenama · LVL 3 let iznad Zagreba (ili gumbi gore lijevo)'],
+  [['L'], 'razina: LVL 1 dok i staza · LVL 2 hodnik sa stijenama · LVL 3 let iznad Zagreba · LVL 4 isti let s nacrtanim brodom (ili gumbi gore lijevo)'],
   [['C'], 'kamera: iza broda · ukoso · fiksna · most'],
   [['R'], 'nova igra'],
   [['H', 'M', 'I'], 'pomoć · zvuk · obrni os nagiba'],
@@ -2717,7 +2759,7 @@ const CONTROLS_TOUCH = [
   [['PORAVNAJ'], 'zaustavi brod i vrati ga u početni položaj'],
   [['ARKADNOST'], 'klizač: jači potisnici pa i motori, brod se lakše okreće i zaustavlja'],
   [['KOČENJE'], 'klizač: za koliko sekundi auto stop zaustavi brod (10 do 0,5 s); na početku samo potisnicima'],
-  [['LVL 1', 'LVL 2', 'LVL 3'], 'razina: dok i staza · hodnik sa stijenama · let iznad Zagreba'],
+  [['LVL 1', 'LVL 2', 'LVL 3', 'LVL 4'], 'razina: dok i staza · hodnik sa stijenama · let iznad Zagreba · isti let s nacrtanim brodom'],
   [['Kamera', 'Novi let'], 'otvori Postavke za promjenu pogleda ili novi let'],
   [['prst'], 'povuci po slobodnom dijelu za pogled; dva prsta za udaljenost'],
 ];
@@ -2820,7 +2862,7 @@ function frame(now) {
   ship.root.position.copy(S.pos); ship.root.quaternion.copy(S.quat);
   updateWorld(dt); updateThrusters(dt); updateCamera(dt); updateDust();
   sunLight.position.copy(S.pos).addScaledVector(SUN, 2600); sunLight.target.position.copy(S.pos); sunLight.target.updateMatrixWorld();
-  if (!(level === 3 && zagreb.draw(dt))) { renderer.clear(); renderer.render(skyScene, skyCam); renderer.clearDepth(); renderer.render(scene, camera); }
+  if (!(level >= 3 && zagreb.draw(dt))) { renderer.clear(); renderer.render(skyScene, skyCam); renderer.clearDepth(); renderer.render(scene, camera); }
   if (started) { updateFlightEvents(dt); updateHUD(dt); }
   updateAudio();
 }
