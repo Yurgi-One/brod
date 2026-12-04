@@ -969,7 +969,7 @@ for (const id of ['arcade', 'tArcade']) {
   $(id).addEventListener('input', e => setArcade(e.target.value / 100));
   $(id).addEventListener('change', e => { e.target.blur(); toast(arcadeText(), '', 2.5); });   // give the keyboard back to the ship
 }
-setArcade(0);
+setArcade(1);   // the game starts fully arcade; the slider and keys 4 · 5 take it back towards the ship as built
 const INERTIA = { x: 75000, y: 82000, z: 10800 }, REST = .25; // per unit mass
 const HULL = ship.colliders;
 const SHIP_BR = Math.max(...HULL.map(([x,y,z,r]) => Math.hypot(x,y,z) + r));
@@ -2794,8 +2794,8 @@ const CONTROLS_TOUCH = [
 ];
 // keyboard or touch; the switch on the start screen and K in flight both land here
 function setMode(t) {
-  touchMode = t; autoStop = stab = t; setAssist(t);   // sticks start with all three aids on, the keyboard with none (pure physics)
-  setStopPower(t ? 5 : 0);
+  touchMode = t; autoStop = stab = true; setAssist(true);   // keyboard and sticks both start with all three aids on; keys 1 · 2 · 3 switch them off for pure physics
+  setStopPower(9);   // auto stop brings the ship to rest within 1 s
   document.body.classList.toggle('touch', t);
   showTouchMenu(false);
   if (t) $('touchMenu').prepend($('lvl')); else $('markers').before($('lvl'));
