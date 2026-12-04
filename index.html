@@ -53,6 +53,12 @@ button{font:inherit;cursor:pointer;color:inherit;background:none;border:0;paddin
 #err{position:fixed;left:20px;right:20px;top:20px;padding:14px 18px;background:#3a0d0a;border:1px solid var(--red);color:#ffd9d4;font-family:var(--mono);font-size:12px;display:none;white-space:pre-wrap;z-index:9}
 #hud{position:fixed;inset:0;pointer-events:none;font-size:12px;letter-spacing:.08em;text-shadow:0 1px 5px #000,0 1px 2px #000}
 body:has(#help:not(.gone)) #hud{visibility:hidden}
+/* level 3 is drawn on paper: lettering that lies straight on the picture turns dark */
+body.dan .ident,body.dan .modes,body.dan .keys small{color:#2f2823;text-shadow:0 0 6px rgba(245,240,227,.95),0 0 2px rgba(245,240,227,.9)}
+body.dan .ident small{color:#4a4038}
+body.dan #hud kbd{color:var(--ink);text-shadow:none}
+body.dan .modes .active{color:#b3590c}
+body.dan #vig{opacity:.3}
 .ident,.modes,.tele,.keys{position:absolute}
 .ident{top:26px;left:30px}
 .ident strong{display:block;font-size:17px;letter-spacing:.24em}
@@ -1010,7 +1016,10 @@ const VIEWS = [
 ];
 function setView(i) {
   const v = VIEWS[cam.view = i]; cam.mode = v.mode; cam.lookAz = cam.lookEl = 0;
-  if (v.mode === 0) { cam.az = v.az; cam.el = v.el; cam.dist = touchMode ? v.touchDist : v.dist; cam.frame.copy(S.quat); }
+  if (v.mode === 0) {   // over Zagreb the camera sits nearer and a little higher, so the ship is seen against the roofs
+    const blize = level === 3;
+    cam.az = v.az; cam.el = v.el + (blize ? rad(5) : 0); cam.dist = Math.max(650, (touchMode ? v.touchDist : v.dist) * (blize ? .7 : 1)); cam.frame.copy(S.quat);
+  }
 }
 
 function reset() {
@@ -1628,7 +1637,7 @@ const arena = (() => {
 // Map coordinates: x east, y north, in metres from Trg bana Jelačića. In the scene x is east, y is height above the sea
 // and z is south. The slab lies far below the dock so that nothing of levels 1 and 2 is within reach.
 const ZG_SEA = -200000;
-const LEVEL3_START = new V3(0, ZG_SEA + 900, 4500);   // over the Sava south of the centre, nose to the north
+const LEVEL3_START = new V3(0, ZG_SEA + 440, 4300);   // low over the south bank of the Sava, nose to the centre and Sljeme
 const zagreb = (() => {
   // ---- rules of the drawing (jarun-mapa/index.html) ----
   const VRSTE = [
@@ -1996,15 +2005,20 @@ const zagreb = (() => {
     const vec3 SVJETLO = vec3(-0.55, 0.62, 0.56);   // sun from the south-west
     const vec3 OBZOR = vec3(0.925, 0.925, 0.895);   // what everything fades to far away
   `;
-  // the ship's shadow on the drawing: the ship is taken as a flattened ellipsoid
+  // the ship's shadow on the drawing: the hull is taken as four ellipsoids (saucer, engineering hull, two nacelles)
   const SJENA = `
     uniform mat3 uBrodR; uniform vec3 uBrodP; uniform float uBrod;
-    float sjenaBroda(vec3 w){
-      vec3 q = (uBrodR * (w - uBrodP)) / vec3(185.0, 62.0, 520.0), d = (uBrodR * SVJETLO) / vec3(185.0, 62.0, 520.0);
+    float sjenaDijela(vec3 q0, vec3 l, vec3 c, vec3 r){
+      vec3 q = (q0 - c) / r, d = l / r;
       float t = -dot(q, d) / dot(d, d);
-      if (t <= 0.0) return 1.0;
-      float meko = clamp(t * length(d) * 0.9, 0.0, 1.0) * 0.5;     // the higher the ship, the softer the edge
-      return 1.0 - uBrod * 0.34 * (1.0 - smoothstep(0.92 - meko, 1.02 + meko, length(q + t * d)));
+      return t <= 0.0 ? 0.0 : 1.0 - smoothstep(0.86, 1.08, length(q + t * d));
+    }
+    float sjenaBroda(vec3 w){
+      vec3 q = uBrodR * (w - uBrodP), l = uBrodR * SVJETLO;
+      if (dot(q, q) > 3.6e7) return 1.0;                             // further than 6 km from the ship
+      float s = max(max(sjenaDijela(q, l, vec3(0.0, 30.0, -300.0), vec3(187.0, 42.0, 250.0)), sjenaDijela(q, l, vec3(0.0, -25.0, 60.0), vec3(70.0, 58.0, 250.0))),
+                    max(sjenaDijela(q, l, vec3(140.0, 55.0, 320.0), vec3(26.0, 24.0, 235.0)), sjenaDijela(q, l, vec3(-140.0, 55.0, 320.0), vec3(26.0, 24.0, 235.0))));
+      return 1.0 - uBrod * 0.40 * s;
     }
     vec3 izmaglica(vec3 c, float daljina){ return mix(c, OBZOR, 1.0 - exp(-pow(daljina / 52000.0, 1.6))); }
   `;
@@ -2229,7 +2243,7 @@ const zagreb = (() => {
   game.append(izvori);
   function velicina() {
     const v = renderer.getDrawingBufferSize(new THREE.Vector2());
-    const k = clamp(Math.sqrt((lagano ? 2.4e6 : 5.2e6) / (v.x * v.y)), .6, 1.6);       // drawn denser than the screen when there is room
+    const k = clamp(Math.sqrt(tocaka / (v.x * v.y)), .5, 1.6);       // drawn denser than the screen when there is room
     const W = Math.max(8, Math.floor(v.x * k)), H = Math.max(8, Math.floor(v.y * k));
     if (W === rtW && H === rtH) return;
     rtW = W; rtH = H;
@@ -2372,7 +2386,7 @@ const zagreb = (() => {
   const plocice = new Map();                     // 'vrsta/X_Y' -> { stanje: 0 loading, 1 waiting to be built, 2 built, 3 failed; mesh, ... }
   const red = [];                                // generators at work
   let ucitava = 0, spremno = false, pocelo = false, greska = '';
-  const R_ZGRADE = lagano ? 2400 : 4200;
+  let R_ZGRADE = lagano ? 2400 : 4200, tocaka = lagano ? 2.4e6 : 5.2e6, kvaliteta = 0, sporo = 0, msSlike = 16;
   function trazi(vrsta, X, Y, gradi, prioritet) {
     const kljuc = vrsta + '/' + X + '_' + Y;
     let T = plocice.get(kljuc);
@@ -2427,6 +2441,7 @@ const zagreb = (() => {
     while (red.length && performance.now() - t0 < rok) { const p = red[0]; let r; try { r = p.gen.next(); } catch (e) { r = { done: true }; p.T.stanje = 3; console.warn(p.T.kljuc, e); } if (r.done) red.shift(); }
     // drop what the ship has left behind
     for (const T of plocice.values()) {
+      if (T.vrsta === 'v' && T.mesh) T.mesh.visible = (plocice.get('b0/' + T.X + '_' + T.Y) || T).stanje !== 2;   // the tile itself has these buildings once it is built
       if (T.stanje < 2 || T.stalno) continue;
       if (time - T.treba > (T.vrsta === 'g1' ? 40 : 8)) makni(T);
     }
@@ -2472,7 +2487,7 @@ const zagreb = (() => {
       const [teren, pz, pt, po] = await Promise.all([ucitaj('teren'), ucitaj('popis-zgrade'), ucitajIliNista('popis-tlo'), ucitajIliNista('popis-osm-zgrade')]);
       for (const p of [pz, pt, po]) if (p) for (const k in popis) if (p[k]) for (const ime of p[k]) popis[k].add(ime);
       slozi(teren);
-      spremno = true;
+      spremno = true; document.body.classList.toggle('dan', level === 3);
       // the far picture: the whole slab once, and again whenever something more of it has arrived
       ucitajIliNista('g2').then(buf => { if (!buf) return; const T = { kljuc: 'g2', stanje: 1, stalno: true };
         red.push({ T, prioritet: -1, gen: (function* () { const geo = yield* tloUMrezu(buf, PL.x0, PL.y0, 4, 2); gotovo(T, geo, matTlo, scenaTla, [3]); })() }); red.sort((a, b) => a.prioritet - b.prioritet); });
@@ -2481,13 +2496,22 @@ const zagreb = (() => {
         plocice.set(T.kljuc, T);
         ucitaj(T.kljuc).then(buf => { T.stanje = 1; red.push({ T, gen: gradiOtiske(buf, T), prioritet: 20000 + Math.hypot(PL.x0 + (X + .5) * 8000 - brod.x, PL.y0 + (Y + .5) * 8000 - brod.y) }); red.sort((a, b) => a.prioritet - b.prioritet); }, () => { T.stanje = 3; });
       }
+      // tall buildings of the whole city stand even where the tiles of buildings are too far away to be built: the skyline
+      ucitajIliNista('visoke').then(buf => { if (!buf) return; const dv = new DataView(buf);
+        for (let o = 0; o < buf.byteLength;) {
+          const X = dv.getUint16(o, true), Y = dv.getUint16(o + 2, true), n = dv.getUint32(o + 4, true); o += 8;
+          const T = { kljuc: 'v/' + X + '_' + Y, vrsta: 'v', X, Y, stanje: 1, stalno: true, mesh: null }; plocice.set(T.kljuc, T);
+          red.push({ T, gen: gradiZgrade(buf.slice(o, o + n), T), prioritet: 40000 + Math.hypot(PL.x0 + (X + .5) * 2000 - brod.x, PL.y0 + (Y + .5) * 2000 - brod.y) }); o += n;
+        }
+        red.sort((a, b) => a.prioritet - b.prioritet); });
       ucitajIliNista('mjesta').then(m => { mjesta = m; });
     } catch (e) { greska = 'Ne mogu učitati crtež Zagreba (' + e.message + ')'; toast(greska, 'bad', 8); }
   }
 
   // ---- what is under the ship ----
   function krov(x, y) {                          // top of the buildings in the cell of (x, y), or 0
-    const T = plocice.get('b0/' + Math.floor((x - PL.x0) / 2000) + '_' + Math.floor((y - PL.y0) / 2000));
+    const k = Math.floor((x - PL.x0) / 2000) + '_' + Math.floor((y - PL.y0) / 2000);
+    let T = plocice.get('b0/' + k); if (!T || !T.krovovi) T = plocice.get('o0/' + k); if (!T || !T.krovovi) T = plocice.get('v/' + k);
     if (!T || !T.krovovi) return 0;
     const ci = Math.floor((x - PL.x0 - T.X * 2000) / RASTER), cj = Math.floor((y - PL.y0 - T.Y * 2000) / RASTER);
     return ci >= 0 && cj >= 0 && ci < RN && cj < RN ? T.krovovi[cj * RN + ci] : 0;
@@ -2535,7 +2559,7 @@ const zagreb = (() => {
     reset() {
       const tu = level === 3;
       svjetlo.visible = tu; dustPts.visible = dustLines.visible = !tu;
-      izvori.hidden = !tu;
+      izvori.hidden = !tu; document.body.classList.toggle('dan', tu && spremno);
       if (tu && !pocelo) { toast('UČITAVAM ZAGREB…', '', 30); pocni(); }
     },
     label: () => mjesta ? 'IZNAD' : 'VISINA',
@@ -2553,6 +2577,9 @@ const zagreb = (() => {
     // one frame of the level; false while the drawing is still loading (space is drawn instead)
     draw(dt) {
       if (!spremno) return false;
+      // a machine that cannot keep up gets a lighter drawing: two steps down, never back up
+      if (!red.length && dt > 0) { msSlike += (dt * 1000 - msSlike) * .05; sporo = msSlike > 30 ? sporo + dt : 0; }
+      if (sporo > 3 && kvaliteta < 2) { kvaliteta++; sporo = 0; msSlike = 16; tocaka *= .55; R_ZGRADE *= .75; }
       velicina(); prati(dt);
       uVrijeme.value = time;
       kamera.fov = camera.fov; kamera.aspect = camera.aspect; kamera.updateProjectionMatrix();
@@ -2572,7 +2599,8 @@ const zagreb = (() => {
     },
     // tests: put the ship at a place on the map (metres east and north of the main square, height above the sea, heading in degrees from north)
     idi(x, y, h, kurs = 0) { S.pos.set(x, ZG_SEA + h, -y); S.vel.set(0, 0, 0); S.w.set(0, 0, 0); S.quat.setFromAxisAngle(_gore.set(0, 1, 0), -rad(kurs)); cam.frame.copy(S.quat); },
-    stanje: () => ({ spremno, greska, plocica: plocice.size, uRedu: red.length, ucitava, nadTlom, trokuta: trokutaGrada,
+    trup: () => HULL,
+    stanje: () => ({ kvaliteta, spremno, greska, plocica: plocice.size, uRedu: red.length, ucitava, nadTlom, trokuta: trokutaGrada,
                      zgrada: [...plocice.values()].filter(T => T.vrsta === 'b0' && T.stanje === 2).length }),
   };
 })();
